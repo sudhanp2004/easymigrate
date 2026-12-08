@@ -11,6 +11,48 @@
   --h-ok: #1a7f37;
   --h-ok-soft: #e7f5ec;
   --h-radius: 12px;
+  --h-danger: #b42318;
+  --h-danger-dark: #912018;
+  --h-danger-line: #f0c0bb;
+  --h-ok-line: #b7dfc3;
+  --h-input-line: #c9ced8;
+}
+
+/* Dark theme: chosen with the toggle in the header (see theme.ts). Sets the hosted variables and
+   the ones styles.css defines, so the wizard's shared pages follow. */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --h-ink: #e6e9f0;
+  --h-muted: #9aa3b5;
+  --h-line: #2a3140;
+  --h-bg: #0e1118;
+  --h-card: #171c27;
+  --h-accent: #4c8dff;
+  --h-accent-dark: #3a76e0;
+  --h-accent-soft: #1b2a47;
+  --h-ok: #4cc272;
+  --h-ok-soft: #14291c;
+  --h-danger: #ff7b72;
+  --h-danger-dark: #e5534b;
+  --h-danger-line: #5c2b2b;
+  --h-ok-line: #245c35;
+  --h-input-line: #3a4254;
+  --bg: #0e1118;
+  --text: #e6e9f0;
+  --strong: #f2f4f8;
+  --on-strong: #0e1118;
+  --text-2: #c3c9d6;
+  --muted: #9aa3b5;
+  --faint: #7d8699;
+  --border: #2a3140;
+  --border-strong: #3a4254;
+  --chip-bg: #232a38;
+  --danger: #ff7b72;
+  --danger-bg: #2d1719;
+  --ok: #4cc272;
+  --ok-bg: #14291c;
+  --warn: #e3b341;
+  --warn-bg: #2d2410;
 }
 
 body {
@@ -69,7 +111,7 @@ body {
 }
 
 .h-link-button:hover {
-  color: #b42318;
+  color: var(--h-danger);
 }
 
 .h-button {
@@ -407,9 +449,9 @@ body {
   font: inherit;
   font-weight: 400;
   padding: 0.6rem 0.75rem;
-  border: 1px solid #c9ced8;
+  border: 1px solid var(--h-input-line);
   border-radius: 8px;
-  background: #fff;
+  background: var(--h-card);
 }
 
 .h-field input:focus,
@@ -446,7 +488,7 @@ body {
 
 .h-success {
   background: var(--h-ok-soft);
-  border-color: #b7dfc3;
+  border-color: var(--h-ok-line);
 }
 
 .h-ok {
@@ -515,7 +557,7 @@ body {
 }
 
 .error {
-  color: #b42318;
+  color: var(--h-danger);
 }
 
 @media (max-width: 640px) {
@@ -588,15 +630,15 @@ body {
 }
 
 .h-danger {
-  border-color: #f0c0bb;
+  border-color: var(--h-danger-line);
 }
 
 .h-button-danger {
-  background: #b42318;
+  background: var(--h-danger);
 }
 
 .h-button-danger:hover {
-  background: #912018;
+  background: var(--h-danger-dark);
 }
 
 .h-wrap {
@@ -688,7 +730,7 @@ body {
 }
 
 .h-menu-danger {
-  color: #b42318 !important;
+  color: var(--h-danger) !important;
 }
 
 .h-notice {
@@ -720,4 +762,21 @@ body {
   color: var(--h-ok);
   font-size: 0.8rem;
   font-weight: 600;
+}
+
+.h-theme-toggle {
+  background: none;
+  border: 1px solid var(--h-line);
+  border-radius: 999px;
+  width: 2.1rem;
+  height: 2.1rem;
+  color: var(--h-muted);
+  cursor: pointer;
+  font-size: 1rem;
+  line-height: 1;
+}
+
+.h-theme-toggle:hover {
+  color: var(--h-ink);
+  border-color: var(--h-muted);
 }

@@ -1,13 +1,29 @@
 :root {
   color-scheme: light;
+  --bg: #fafafa;
+  --text: #1a1a1a;
+  --strong: #111;
+  --on-strong: #fff;
+  --text-2: #444;
+  --muted: #555;
+  --faint: #777;
+  --border: #ddd;
+  --border-strong: #bbb;
+  --chip-bg: #eee;
+  --danger: #b00020;
+  --danger-bg: #fdecea;
+  --ok: #146c2e;
+  --ok-bg: #e3f3e6;
+  --warn: #7a4b00;
+  --warn-bg: #fff3cd;
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
   line-height: 1.5;
 }
 
 body {
   margin: 0;
-  background: #fafafa;
-  color: #1a1a1a;
+  background: var(--bg);
+  color: var(--text);
 }
 
 .app {
@@ -38,7 +54,7 @@ body {
   font-size: 1.15rem;
   font-weight: 600;
   letter-spacing: -0.01em;
-  color: #111;
+  color: var(--strong);
 }
 
 .page-standalone {
@@ -54,22 +70,22 @@ body {
 .stage-nav {
   display: flex;
   gap: 1rem;
-  border-bottom: 1px solid #ddd;
+  border-bottom: 1px solid var(--border);
   padding-bottom: 0.75rem;
   margin-bottom: 1.5rem;
   text-transform: capitalize;
 }
 
 .stage-nav a {
-  color: #444;
+  color: var(--text-2);
   text-decoration: none;
   padding: 0.25rem 0.5rem;
 }
 
 .stage-nav a.active {
-  color: #111;
+  color: var(--strong);
   font-weight: 600;
-  border-bottom: 2px solid #111;
+  border-bottom: 2px solid var(--strong);
 }
 
 .page h1 {
@@ -93,16 +109,16 @@ body {
 .form input {
   font-size: 1rem;
   padding: 0.5rem;
-  border: 1px solid #bbb;
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
 }
 
 button {
   font-size: 1rem;
   padding: 0.5rem 1rem;
-  border: 1px solid #111;
-  background: #111;
-  color: #fff;
+  border: 1px solid var(--strong);
+  background: var(--strong);
+  color: var(--on-strong);
   border-radius: 4px;
   cursor: pointer;
   width: fit-content;
@@ -114,7 +130,7 @@ button:disabled {
 }
 
 .error {
-  color: #b00020;
+  color: var(--danger);
   font-weight: 600;
 }
 
@@ -129,17 +145,17 @@ button:disabled {
 }
 
 .status-succeeded {
-  color: #146c2e;
+  color: var(--ok);
   font-weight: 600;
 }
 
 .status-failed {
-  color: #b00020;
+  color: var(--danger);
   font-weight: 600;
 }
 
 .status-running {
-  color: #555;
+  color: var(--muted);
   font-weight: 600;
 }
 
@@ -160,13 +176,13 @@ td {
 }
 
 .findings li {
-  border: 1px solid #ddd;
+  border: 1px solid var(--border);
   border-radius: 4px;
   padding: 0.5rem 0.75rem;
 }
 
 .suggestion {
-  color: #555;
+  color: var(--muted);
   margin: 0.25rem 0 0;
 }
 
@@ -175,8 +191,8 @@ td {
 }
 
 .blocked-banner {
-  border: 2px solid #b00020;
-  background: #fdecea;
+  border: 2px solid var(--danger);
+  background: var(--danger-bg);
   border-radius: 4px;
   padding: 0.75rem 1rem;
   margin-bottom: 1.5rem;
@@ -185,7 +201,7 @@ td {
 .blocked-banner h2,
 .blocked-banner h3 {
   margin-top: 0;
-  color: #b00020;
+  color: var(--danger);
 }
 
 .family-group {
@@ -194,21 +210,21 @@ td {
 
 .family-group h2 {
   text-transform: capitalize;
-  border-bottom: 1px solid #ddd;
+  border-bottom: 1px solid var(--border);
   padding-bottom: 0.25rem;
 }
 
 .difference {
-  border: 1px solid #ddd;
+  border: 1px solid var(--border);
   border-radius: 6px;
   padding: 1rem;
   margin-bottom: 1rem;
 }
 
 .difference.needs-attention {
-  border-color: #b00020;
+  border-color: var(--danger);
   border-width: 2px;
-  background: #fffaf9;
+  background: var(--danger-bg);
 }
 
 .difference header {
@@ -223,16 +239,16 @@ td {
 }
 
 .difference-key {
-  color: #777;
+  color: var(--faint);
   font-size: 0.85rem;
 }
 
 .difference .impact {
-  color: #333;
+  color: var(--text-2);
 }
 
 .difference .subjects {
-  color: #555;
+  color: var(--muted);
   font-size: 0.9rem;
 }
 
@@ -255,7 +271,7 @@ td {
   grid-template-columns: auto 1fr auto;
   gap: 0.25rem 0.75rem;
   align-items: baseline;
-  border: 1px solid #ddd;
+  border: 1px solid var(--border);
   border-radius: 4px;
   padding: 0.5rem 0.75rem;
   font-weight: normal;
@@ -266,16 +282,16 @@ td {
 .strategy-option .risk-note {
   grid-column: 2 / span 2;
   margin: 0;
-  color: #444;
+  color: var(--text-2);
   font-size: 0.9rem;
 }
 
 .strategy-option .risk-note {
-  color: #7a4b00;
+  color: var(--warn);
 }
 
 .manual-tag {
-  color: #7a4b00;
+  color: var(--warn);
   font-style: normal;
   font-weight: 600;
 }
@@ -290,18 +306,18 @@ td {
 }
 
 .risk-badge-none {
-  background: #eee;
-  color: #555;
+  background: var(--chip-bg);
+  color: var(--muted);
 }
 
 .risk-badge-low {
-  background: #e3f3e6;
-  color: #146c2e;
+  background: var(--ok-bg);
+  color: var(--ok);
 }
 
 .risk-badge-medium {
-  background: #fff3cd;
-  color: #7a4b00;
+  background: var(--warn-bg);
+  color: var(--warn);
 }
 
 .risk-badge-high {
@@ -310,15 +326,15 @@ td {
 }
 
 .strategy-option.risk-high {
-  border-color: #b00020;
+  border-color: var(--danger);
   border-width: 2px;
-  background: #fdecea;
+  background: var(--danger-bg);
 }
 
 .params {
   margin-top: 0.75rem;
   padding-top: 0.75rem;
-  border-top: 1px dashed #ddd;
+  border-top: 1px dashed var(--border);
 }
 
 .params h4 {
@@ -340,7 +356,7 @@ td {
 .param-field input {
   font-size: 1rem;
   padding: 0.4rem;
-  border: 1px solid #bbb;
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
 }
 
@@ -359,7 +375,7 @@ td {
 }
 
 .warning {
-  color: #7a4b00;
+  color: var(--warn);
   font-weight: 600;
 }
 
@@ -369,16 +385,16 @@ td {
 }
 
 .database-row {
-  border: 1px solid #ddd;
+  border: 1px solid var(--border);
   border-radius: 4px;
   padding: 0.5rem 0.75rem;
   margin-bottom: 0.5rem;
 }
 
 .database-row.world-open {
-  border-color: #b00020;
+  border-color: var(--danger);
   border-width: 2px;
-  background: #fdecea;
+  background: var(--danger-bg);
 }
 
 .database-row p {

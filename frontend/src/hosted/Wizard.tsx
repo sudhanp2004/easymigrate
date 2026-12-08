@@ -12,6 +12,7 @@ import {
 import { ApiError } from '../api/client'
 import { Brand } from '../app/Brand'
 import { AccountMenu } from './AccountMenu'
+import { ThemeToggle } from './ThemeToggle'
 import {
   HOSTED_STEPS,
   STEP_LABELS,
@@ -101,6 +102,7 @@ function Shell({
               Delete my data
             </button>
           )}
+          <ThemeToggle />
           <AccountMenu account={account} />
         </nav>
       </header>

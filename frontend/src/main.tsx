@@ -9,6 +9,7 @@ const root = createRoot(document.getElementById('root')!)
 // Compared against the build-time constant directly (not through hosted/config) so Vite
 // drops the hosted site, and its stylesheet, from the local `easymigrate ui` bundle.
 if (import.meta.env.VITE_HOSTED === '1') {
+  void import('./hosted/theme').then(({ applyTheme, preferredTheme }) => applyTheme(preferredTheme()))
   void import('./hosted/HostedApp').then(({ HostedApp }) =>
     root.render(
       <StrictMode>

@@ -1,11 +1,11 @@
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
-import "./hosted.css";
-import { Guide } from "./pages/Guide";
-import { Landing } from "./pages/Landing";
-import { Privacy } from "./pages/Privacy";
-import { Usage } from "./pages/Usage";
-import { PageViews } from "./PageViews";
-import { Wizard } from "./Wizard";
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import './hosted.css'
+import { Guide } from './pages/Guide'
+import { Landing } from './pages/Landing'
+import { Privacy } from './pages/Privacy'
+import { Usage } from './pages/Usage'
+import { PageViews } from './PageViews'
+import { Wizard } from './Wizard'
 
 export function HostedApp() {
   return (
@@ -20,5 +20,5 @@ export function HostedApp() {
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>
-  );
+  )
 }

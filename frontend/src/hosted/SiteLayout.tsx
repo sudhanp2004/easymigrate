@@ -16,6 +16,7 @@ export function SiteLayout({ children }: { children: ReactNode }) {
           <Link to="/guide">Guide</Link>
           <Link to="/privacy">Privacy</Link>
           {account.state?.user?.admin && <Link to="/admin">Usage</Link>}
+          <ThemeToggle />
           <AccountMenu account={account} />
           <Link to="/app" className="h-button h-button-small">
             Start free
