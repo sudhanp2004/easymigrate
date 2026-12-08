@@ -47,6 +47,10 @@ class Store(Protocol):
     def user_by_subject(self, provider: str, subject: str) -> User | None: ...
     def user_by_email(self, email: str) -> User | None: ...
     def update_user(self, user: User) -> None: ...
+    def list_users(self, limit: int = 200) -> list[User]:
+        """Newest accounts first."""
+        ...
+
     def delete_user(self, user_id: str) -> None: ...
     def create_session(
         self, token_hash: str, user_id: str, created_at: datetime, expires_at: datetime
@@ -58,11 +62,19 @@ class Store(Protocol):
     # traceability
     def add_audit(self, event: AuditEvent) -> None: ...
     def list_audit(
-        self, limit: int = 100, user_id: str | None = None, workspace_id: str | None = None
+        self,
+        limit: int = 100,
+        user_id: str | None = None,
+        workspace_id: str | None = None,
+        since: datetime | None = None,
     ) -> list[AuditEvent]: ...
     def upsert_job(self, job: JobHistory) -> None: ...
     def list_jobs(
-        self, limit: int = 100, user_id: str | None = None, workspace_id: str | None = None
+        self,
+        limit: int = 100,
+        user_id: str | None = None,
+        workspace_id: str | None = None,
+        since: datetime | None = None,
     ) -> list[JobHistory]: ...
 
     # rate limits
@@ -164,6 +176,11 @@ class MemoryStore:
             if user.id in self._users:
                 self._users[user.id] = replace(user)
 
+    def list_users(self, limit: int = 200) -> list[User]:
+        with self._lock:
+            users = [replace(u) for u in self._users.values()]
+        return sorted(users, key=lambda u: u.created_at, reverse=True)[:limit]
+
     def delete_user(self, user_id: str) -> None:
         with self._lock:
             self._users.pop(user_id, None)
@@ -206,7 +223,11 @@ class MemoryStore:
             self._audit.append(replace(event))
 
     def list_audit(
-        self, limit: int = 100, user_id: str | None = None, workspace_id: str | None = None
+        self,
+        limit: int = 100,
+        user_id: str | None = None,
+        workspace_id: str | None = None,
+        since: datetime | None = None,
     ) -> list[AuditEvent]:
         with self._lock:
             events = [
@@ -214,6 +235,7 @@ class MemoryStore:
                 for e in self._audit
                 if (user_id is None or e.user_id == user_id)
                 and (workspace_id is None or e.workspace_id == workspace_id)
+                and (since is None or e.at >= since)
             ]
         return sorted(events, key=lambda e: e.at, reverse=True)[:limit]
 
@@ -222,7 +244,11 @@ class MemoryStore:
             self._jobs[job.job_id] = replace(job)
 
     def list_jobs(
-        self, limit: int = 100, user_id: str | None = None, workspace_id: str | None = None
+        self,
+        limit: int = 100,
+        user_id: str | None = None,
+        workspace_id: str | None = None,
+        since: datetime | None = None,
     ) -> list[JobHistory]:
         with self._lock:
             jobs = [
@@ -230,6 +256,7 @@ class MemoryStore:
                 for j in self._jobs.values()
                 if (user_id is None or j.user_id == user_id)
                 and (workspace_id is None or j.workspace_id == workspace_id)
+                and (since is None or j.started_at >= since)
             ]
         return sorted(jobs, key=lambda j: j.started_at, reverse=True)[:limit]
 

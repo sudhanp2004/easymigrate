@@ -113,3 +113,13 @@ https origin is missing, or a setting is half-filled, and prints every problem a
 - Limits: 10 new sessions per IP per hour, 10 scans per session per day, 2 scans at once.
 - Local run: `EASYMIGRATE_WEB_DEV=1 uv run --extra web uvicorn easymigrate.web.app:create_web_app --factory`
   plus `npm --prefix frontend run dev -- --mode hosted` with `VITE_API_BASE=http://127.0.0.1:8000`.
+
+## Seeing how the site is used
+
+Everything is in the database already (tables `users`, `audit_events`, `job_history`). An admin
+(see above) can open `https://easymigrate.sudhan.tech/admin` for visitors per day, how far people
+get (visited, connected AWS, scanned, downloaded, connected Google Cloud, moved things), where
+visitors came from (the linking site, or `?utm_source=` / `?ref=` on a link you post), which
+services get scanned, and every account. The same numbers are at `/api/admin/stats?days=30`.
+Tag links you post, e.g. `https://easymigrate.sudhan.tech/?utm_source=reddit-r-aws`.
+For anything else, query Postgres directly, e.g. `select event, count(*) from audit_events group by 1`.

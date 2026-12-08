@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 
@@ -36,9 +37,10 @@ def start_scan(request: Request, rec: Ws, current: Proj, store: Jobs, ctx: Ctx) 
             detail=f"You've reached today's limit of {SCANS_PER_DAY} scans. Try again tomorrow.",
         )
     region, role_arn = rec.region, rec.role_arn
+    found: dict[str, Any] = {}
 
     def work(_stream: Callable[[str], None]) -> None:
-        pipeline.scan(
+        summary = pipeline.scan(
             current,
             region=region,
             role_arn=role_arn,
@@ -46,9 +48,16 @@ def start_scan(request: Request, rec: Ws, current: Proj, store: Jobs, ctx: Ctx) 
             session_name=f"easymigrate-{rec.ws8}",
             source=ctx.source,
         )
+        # Only for the usage record: a summary that is not what we expect must never fail a scan.
+        found["services"] = [str(n) for n in getattr(summary, "files", None) or []]
+        found["findings"] = len(getattr(summary, "findings", None) or [])
 
     def finished(record: JobRecord) -> None:
         ctx.slots.release(rec.id)
+        # What kinds of things people have in their accounts: names of services, never contents.
+        audit.record(
+            ctx, request, "scan.finish", rec=rec, status=record.status, region=region, **found
+        )
         try:
             ctx.manager.commit(rec)
         except Exception as exc:  # noqa: BLE001 - shown to the visitor instead

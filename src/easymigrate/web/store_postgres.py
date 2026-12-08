@@ -93,6 +93,15 @@ def _where(**filters: str | None) -> tuple[str, list[Any]]:
     return (" WHERE " + " AND ".join(clauses)) if clauses else "", values
 
 
+def _and_since(
+    where: str, values: list[Any], column: str, since: datetime | None
+) -> tuple[str, list[Any]]:
+    if since is None:
+        return where, values
+    clause = f"{column} >= %s"
+    return (f"{where} AND {clause}" if where else f" WHERE {clause}"), [*values, since]
+
+
 class PostgresStore:
     """One short connection per call: traffic is low and Neon suspends idle computes, so a
     pool would mostly hold dead connections. `schema` isolates a test run in its own schema."""
@@ -237,6 +246,13 @@ class PostgresStore:
     def user_by_email(self, email: str) -> User | None:
         return self._users(" WHERE lower(email) = lower(%s) ORDER BY created_at LIMIT 1", [email])
 
+    def list_users(self, limit: int = 200) -> list[User]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT {_USER} FROM users ORDER BY created_at DESC LIMIT %s", (limit,)
+            ).fetchall()
+        return [User(*row) for row in rows]
+
     def update_user(self, user: User) -> None:
         with self._connect() as conn:
             conn.execute(
@@ -298,9 +314,14 @@ class PostgresStore:
             )
 
     def list_audit(
-        self, limit: int = 100, user_id: str | None = None, workspace_id: str | None = None
+        self,
+        limit: int = 100,
+        user_id: str | None = None,
+        workspace_id: str | None = None,
+        since: datetime | None = None,
     ) -> list[AuditEvent]:
         where, values = _where(user_id=user_id, workspace_id=workspace_id)
+        where, values = _and_since(where, values, "at", since)
         with self._connect() as conn:
             rows = conn.execute(
                 f"SELECT {_AUDIT} FROM audit_events{where} ORDER BY at DESC LIMIT %s",
@@ -327,9 +348,14 @@ class PostgresStore:
             )
 
     def list_jobs(
-        self, limit: int = 100, user_id: str | None = None, workspace_id: str | None = None
+        self,
+        limit: int = 100,
+        user_id: str | None = None,
+        workspace_id: str | None = None,
+        since: datetime | None = None,
     ) -> list[JobHistory]:
         where, values = _where(user_id=user_id, workspace_id=workspace_id)
+        where, values = _and_since(where, values, "started_at", since)
         with self._connect() as conn:
             rows = conn.execute(
                 f"SELECT {_JOB} FROM job_history{where} ORDER BY started_at DESC LIMIT %s",

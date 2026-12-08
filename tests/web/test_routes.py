@@ -6,6 +6,7 @@ import time
 from datetime import UTC, datetime, timedelta
 
 from easymigrate.core import pipeline
+from easymigrate.core.pipeline import ScanSummary
 from easymigrate.web import routes as web_routes
 from tests.web.helpers import ROLE, FakeSource, H, make_client, start
 
@@ -100,6 +101,7 @@ def _fake_scan(calls):
     def scan(project, **kwargs):
         calls.append(kwargs)
         project.write_text(project.dir / "scanned.txt", "yes")
+        return ScanSummary("123456789012", "ap-south-1", ["ec2", "rds"], [], True)
 
     return scan
 
@@ -224,3 +226,25 @@ def test_scan_shows_failed_when_the_result_cannot_be_kept(settings, monkeypatch)
     assert record["status"] == "failed"
     assert record["error"] == "this workspace is too large to keep"
     assert app.state.slots.active() == 0
+
+
+def test_a_finished_scan_leaves_a_record_of_what_kinds_of_things_were_found(settings, monkeypatch):
+    monkeypatch.setattr(pipeline, "scan", _fake_scan([]))
+    client, app = make_client(settings, source=FakeSource())
+    start(client)
+    _connect(client)
+
+    job = client.post("/api/scan", headers=H).json()
+    _wait_job(client, job["id"])
+
+    for _ in range(100):
+        finished = [e for e in app.state.ctx.store.list_audit(50) if e.event == "scan.finish"]
+        if finished:
+            break
+        time.sleep(0.01)
+    assert finished[0].detail == {
+        "status": "succeeded",
+        "region": "ap-south-1",
+        "services": ["ec2", "rds"],
+        "findings": 0,
+    }

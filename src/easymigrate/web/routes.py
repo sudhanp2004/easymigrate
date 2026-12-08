@@ -14,6 +14,7 @@ from easymigrate.web import (
     api_aws,
     api_download,
     api_scan,
+    api_usage,
     api_workspace,
     deps,
     transfer,
@@ -33,6 +34,7 @@ def register(app: FastAPI) -> None:
         api_admin.router,
         api_aws.router,
         api_scan.router,
+        api_usage.router,
         api_download.router,
         transfer.router,
     ):
