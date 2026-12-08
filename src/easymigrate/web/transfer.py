@@ -211,7 +211,7 @@ def register(app: FastAPI, ctx: Context) -> None:
             )
 
         def run(stream: Callable[[str], None]) -> None:
-            session = operator.session(rec.ws8, gcp_project)
+            session = operator.session(rec.id, gcp_project)
             tofu = registry.new_tofu(
                 registry.ensure_tofu(),
                 project.terraform_dir,
@@ -255,7 +255,7 @@ def register(app: FastAPI, ctx: Context) -> None:
                 detail="Destroy what was created in the old project before changing it.",
             )
         try:
-            rec.gcp_sa = operator.ensure_service_account(rec.ws8)
+            rec.gcp_sa = operator.ensure_service_account(rec.id)
         except registry.GcpAccessError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from None
         rec.gcp_project = gcp_project
@@ -267,7 +267,7 @@ def register(app: FastAPI, ctx: Context) -> None:
         need_operator()
         gcp_project = need_connected(rec)
         try:
-            session = operator.session(rec.ws8, gcp_project)
+            session = operator.session(rec.id, gcp_project)
             missing = session.missing_roles(_services_needed(project) or set())
         except registry.GcpAccessError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from None
@@ -285,7 +285,7 @@ def register(app: FastAPI, ctx: Context) -> None:
                 ),
             )
         try:
-            operator.delete_service_account(rec.ws8)
+            operator.delete_service_account(rec.id)
         except registry.GcpAccessError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from None
         rec.gcp_project = rec.gcp_sa = rec.gcp_region = None

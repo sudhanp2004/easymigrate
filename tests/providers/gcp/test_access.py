@@ -56,10 +56,19 @@ def _master_key() -> str:
     )
 
 
+WS = "0123456789abcdef0123456789abcdef"  # a workspace id: 32 hex characters
+
+
 def test_session_account_email():
-    assert access.service_account_email("em-operator", "abcd1234") == (
-        "em-abcd1234@em-operator.iam.gserviceaccount.com"
+    assert access.service_account_email("em-operator", WS) == (
+        "em-0123456789abcdef0123456789@em-operator.iam.gserviceaccount.com"
     )
+
+
+def test_account_ids_are_valid_and_do_not_collide_on_a_short_prefix():
+    one, other = WS, WS[:8] + "f" * 24  # same first 8 characters (the old, collidable id)
+    assert access.account_id(one) != access.account_id(other)
+    assert len(access.account_id(one)) == 29  # GCP allows 6-30
 
 
 def test_roles_grow_with_the_services_the_migration_uses():
@@ -136,29 +145,36 @@ def test_unreadable_project_explains_the_grant(status):
 def test_ensure_service_account_creates_and_tolerates_existing():
     http = FakeHttp(200)
     operator = Operator(_master_key(), "em-operator", session=http)
-    email = operator.ensure_service_account("abcd1234")
-    assert email == "em-abcd1234@em-operator.iam.gserviceaccount.com"
+    email = operator.ensure_service_account(WS)
+    assert email == "em-0123456789abcdef0123456789@em-operator.iam.gserviceaccount.com"
     _, url, body = http.calls[0]
     assert url == "https://iam.googleapis.com/v1/projects/em-operator/serviceAccounts"
-    assert body["accountId"] == "em-abcd1234"
+    assert body["accountId"] == "em-0123456789abcdef0123456789"
 
     http.response = FakeResponse(409)
-    assert operator.ensure_service_account("abcd1234") == email  # already there is fine
+    assert operator.ensure_service_account(WS) == email  # already there is fine
 
     http.response = FakeResponse(500)
     with pytest.raises(GcpAccessError):
-        operator.ensure_service_account("abcd1234")
+        operator.ensure_service_account(WS)
 
 
 def test_delete_service_account_tolerates_missing():
     http = FakeHttp(404)
-    Operator(_master_key(), "em-operator", session=http).delete_service_account("abcd1234")
+    Operator(_master_key(), "em-operator", session=http).delete_service_account(WS)
     assert http.calls[0][0] == "delete"
     assert http.calls[0][1].endswith(
-        "/serviceAccounts/em-abcd1234@em-operator.iam.gserviceaccount.com"
+        "/serviceAccounts/em-0123456789abcdef0123456789@em-operator.iam.gserviceaccount.com"
     )
 
 
 def test_tofu_env_plugin_dir_is_a_path(tmp_path):
     values = GcpSession("e", "p", object(), "t").tofu_env(Path(tmp_path))
     assert Path(values["TF_PLUGIN_CACHE_DIR"]).is_absolute()
+
+
+def test_target_credentials_fall_back_to_the_plain_ones():
+    plain = object()
+    assert GcpSession("e", "p", plain, "t").target_credentials is plain
+    quota = object()
+    assert GcpSession("e", "p", plain, "t", quota).target_credentials is quota

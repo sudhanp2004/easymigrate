@@ -153,7 +153,7 @@ class HostedGcpSession:
     def __init__(self, session: gcp_access.GcpSession) -> None:
         self._session = session
         self.email = session.email
-        self.target: GcpTarget = _GcpTarget(session.credentials)
+        self.target: GcpTarget = _GcpTarget(session.target_credentials)
 
     def tofu_env(self, plugin_dir: Path) -> dict[str, str]:
         return self._session.tofu_env(plugin_dir)
@@ -166,14 +166,14 @@ class GcpOperator:
     def __init__(self, operator: gcp_access.Operator) -> None:
         self._operator = operator
 
-    def ensure_service_account(self, ws8: str) -> str:
-        return self._operator.ensure_service_account(ws8)
+    def ensure_service_account(self, workspace_id: str) -> str:
+        return self._operator.ensure_service_account(workspace_id)
 
-    def delete_service_account(self, ws8: str) -> None:
-        self._operator.delete_service_account(ws8)
+    def delete_service_account(self, workspace_id: str) -> None:
+        self._operator.delete_service_account(workspace_id)
 
-    def session(self, ws8: str, gcp_project: str) -> HostedGcpSession:
-        return HostedGcpSession(self._operator.session(ws8, gcp_project))
+    def session(self, workspace_id: str, gcp_project: str) -> HostedGcpSession:
+        return HostedGcpSession(self._operator.session(workspace_id, gcp_project))
 
 
 def gcp_operator(master_key_json: str, operator_project: str) -> GcpOperator:

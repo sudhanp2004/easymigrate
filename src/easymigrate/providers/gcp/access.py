@@ -46,12 +46,18 @@ class GcpAccessError(Exception):
     """A problem the visitor can act on; the message is shown as is."""
 
 
-def account_id(ws8: str) -> str:
-    return f"em-{ws8}"
+# 3 + 26 = 29 of the 30 characters a service account ID may have. 26 hex characters of the
+# workspace ID is 104 bits: two workspaces can never share an account, and so never share the
+# grants a visitor made to it.
+ACCOUNT_ID_HEX = 26
 
 
-def service_account_email(operator_project: str, ws8: str) -> str:
-    return f"{account_id(ws8)}@{operator_project}.iam.gserviceaccount.com"
+def account_id(workspace_id: str) -> str:
+    return f"em-{workspace_id[:ACCOUNT_ID_HEX]}"
+
+
+def service_account_email(operator_project: str, workspace_id: str) -> str:
+    return f"{account_id(workspace_id)}@{operator_project}.iam.gserviceaccount.com"
 
 
 def roles_for(services: set[str]) -> list[str]:
@@ -72,8 +78,16 @@ class GcpSession:
 
     email: str
     project: str
-    credentials: Any  # google.auth credentials that refresh themselves
+    credentials: Any  # refreshing credentials; calls count against the operator project
     token: str
+    # The same credentials with the visitor's project as quota project: Google API calls the
+    # server makes for them (state bucket, Service Usage) are then billed there, so the
+    # operator project needs no APIs enabled beyond IAM.
+    quota_credentials: Any = None
+
+    @property
+    def target_credentials(self) -> Any:
+        return self.quota_credentials or self.credentials
 
     def tofu_env(self, plugin_dir: Path) -> dict[str, str]:
         """The only environment OpenTofu gets: no server secret is ever in it, so even
@@ -125,13 +139,13 @@ class Operator:
     def _http(self) -> Any:
         return self._session or AuthorizedSession(self._master)
 
-    def ensure_service_account(self, ws8: str) -> str:
-        email = service_account_email(self.operator_project, ws8)
+    def ensure_service_account(self, workspace_id: str) -> str:
+        email = service_account_email(self.operator_project, workspace_id)
         response = self._http().post(
             _IAM.format(project=self.operator_project),
             json={
-                "accountId": account_id(ws8),
-                "serviceAccount": {"displayName": f"EasyMigrate session {ws8}"},
+                "accountId": account_id(workspace_id),
+                "serviceAccount": {"displayName": f"EasyMigrate session {workspace_id[:8]}"},
             },
         )
         if response.status_code not in (200, 409):
@@ -140,14 +154,14 @@ class Operator:
             )
         return email
 
-    def delete_service_account(self, ws8: str) -> None:
-        email = service_account_email(self.operator_project, ws8)
+    def delete_service_account(self, workspace_id: str) -> None:
+        email = service_account_email(self.operator_project, workspace_id)
         response = self._http().delete(f"{_IAM.format(project=self.operator_project)}/{email}")
         if response.status_code not in (200, 204, 404):
             raise GcpAccessError(f"could not delete {email} ({response.status_code})")
 
-    def session(self, ws8: str, gcp_project: str) -> GcpSession:
-        email = service_account_email(self.operator_project, ws8)
+    def session(self, workspace_id: str, gcp_project: str) -> GcpSession:
+        email = service_account_email(self.operator_project, workspace_id)
         credentials = impersonated_credentials.Credentials(
             source_credentials=self._master,
             target_principal=email,
@@ -160,4 +174,10 @@ class Operator:
             raise GcpAccessError(
                 "could not get access for this session; disconnect and connect Google Cloud again"
             ) from exc
-        return GcpSession(email, gcp_project, credentials, credentials.token)
+        return GcpSession(
+            email,
+            gcp_project,
+            credentials,
+            credentials.token,
+            credentials.with_quota_project(gcp_project),
+        )

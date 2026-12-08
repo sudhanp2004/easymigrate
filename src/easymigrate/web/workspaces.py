@@ -48,7 +48,7 @@ class WorkspaceManager:
     def __init__(self, store: Store, settings: WebSettings) -> None:
         self.store = store
         self.settings = settings
-        # Called with the workspace's 8-character id after it is deleted (the hosted app
+        # Called with the workspace's full id after it is deleted (the hosted app
         # deletes the workspace's Google Cloud access account there).
         self.on_delete: Callable[[str], None] | None = None
         self._fernet = Fernet(settings.data_key.encode())
@@ -150,7 +150,7 @@ class WorkspaceManager:
         if self.on_delete is None:
             return
         try:
-            self.on_delete(workspace_id[:8])
+            self.on_delete(workspace_id)
         except Exception:  # noqa: BLE001 - clean-up must not fail the deletion itself
             pass
 

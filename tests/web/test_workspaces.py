@@ -196,7 +196,7 @@ def test_deleting_a_workspace_tells_the_hook(manager):
     stale, _ = manager.create(now=T0)
     manager.delete(rec)
     manager.cleanup(now=T0 + timedelta(days=8))
-    assert seen == [rec.id[:8], stale.id[:8]]
+    assert seen == [rec.id, stale.id]
 
 
 def test_a_failing_delete_hook_does_not_stop_deletion(manager):

@@ -50,15 +50,17 @@ class FakeOperator:
         self.missing: list[str] = []
         self.sessions: list[FakeSession] = []
 
-    def ensure_service_account(self, ws8: str) -> str:
-        self.created.append(ws8)
-        return f"em-{ws8}@operator.iam.gserviceaccount.com"
+    def ensure_service_account(self, workspace_id: str) -> str:
+        self.created.append(workspace_id)
+        return f"em-{workspace_id[:26]}@operator.iam.gserviceaccount.com"
 
-    def delete_service_account(self, ws8: str) -> None:
-        self.deleted.append(ws8)
+    def delete_service_account(self, workspace_id: str) -> None:
+        self.deleted.append(workspace_id)
 
-    def session(self, ws8: str, gcp_project: str) -> FakeSession:
-        session = FakeSession(f"em-{ws8}@operator.iam.gserviceaccount.com", self.missing)
+    def session(self, workspace_id: str, gcp_project: str) -> FakeSession:
+        session = FakeSession(
+            f"em-{workspace_id[:26]}@operator.iam.gserviceaccount.com", self.missing
+        )
         self.sessions.append(session)
         return session
 
@@ -118,8 +120,8 @@ def test_connect_creates_the_account_and_shows_the_grant(world):
 
     assert response.status_code == 200, response.text
     gcp = response.json()["gcp"]
-    email = f"em-{rec.id[:8]}@operator.iam.gserviceaccount.com"
-    assert operator.created == [rec.id[:8]]
+    email = f"em-{rec.id[:26]}@operator.iam.gserviceaccount.com"
+    assert operator.created == [rec.id]
     assert gcp["project"] == "my-proj-1" and gcp["sa_email"] == email
     lines = gcp["grant_command"].splitlines()
     assert f"--member=serviceAccount:{email}" in lines[0]
@@ -418,14 +420,14 @@ def test_disconnect_when_nothing_was_built(world):
     _connect(client)
     state = client.post("/api/transfer/disconnect", headers=H).json()
     assert state["gcp"] is None
-    assert operator.deleted == [rec.id[:8]]
+    assert operator.deleted == [rec.id]
 
 
 def test_deleting_the_workspace_deletes_the_google_account(world):
     client, _, operator, rec, _ = world
     _connect(client)
     assert client.delete("/api/workspace", headers=H).status_code == 204
-    assert operator.deleted == [rec.id[:8]]
+    assert operator.deleted == [rec.id]
 
 
 def test_the_app_pings_its_own_health_url_to_stay_awake(settings, monkeypatch):
