@@ -25,3 +25,10 @@ services:
         sync: false
       - key: EASYMIGRATE_CFN_TEMPLATE_URL
         sync: false
+      # Transfer to Google Cloud (phase 2): leave the master key unset to switch it off.
+      - key: EASYMIGRATE_GCP_OPERATOR_PROJECT
+        sync: false
+      - key: EASYMIGRATE_GCP_MASTER_KEY
+        sync: false
+      - key: EASYMIGRATE_SELF_URL
+        value: https://api.easymigrate.sudhan.tech

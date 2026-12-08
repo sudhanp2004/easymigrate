@@ -56,6 +56,9 @@ def test_render_yaml_starts_web_factory():
         "AWS_ACCESS_KEY_ID",
         "AWS_SECRET_ACCESS_KEY",
         "EASYMIGRATE_CFN_TEMPLATE_URL",
+        "EASYMIGRATE_GCP_OPERATOR_PROJECT",
+        "EASYMIGRATE_GCP_MASTER_KEY",
+        "EASYMIGRATE_SELF_URL",
     } <= keys
 
 
@@ -68,3 +71,11 @@ def test_vercel_points_at_api():
         "connect-src 'self' https://api.easymigrate.sudhan.tech"
         in headers["Content-Security-Policy"]
     )
+
+
+def test_keepalive_workflow_pings_the_api_every_ten_minutes():
+    workflow = yaml.safe_load((ROOT / ".github/workflows/keepalive.yml").read_text())
+    assert workflow[True]["schedule"] == [{"cron": "*/10 * * * *"}]  # `on:` parses as True
+    (job,) = workflow["jobs"].values()
+    assert "https://api.easymigrate.sudhan.tech/api/health" in job["steps"][0]["run"]
+    assert workflow["permissions"] == {}

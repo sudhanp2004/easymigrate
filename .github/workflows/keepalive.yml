@@ -1,0 +1,19 @@
+name: keepalive
+
+# Render's free tier sleeps after 15 minutes without traffic. This request, from outside Render,
+# wakes the API after a restart or sleep; the app also pings itself every 10 minutes while up.
+# GitHub pauses scheduled workflows after 60 days without repository activity.
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Request the health endpoint
+        run: curl -fsS --max-time 90 --retry 2 --retry-delay 10 https://api.easymigrate.sudhan.tech/api/health

@@ -39,6 +39,41 @@ role template                S3       deploy/aws/easymigrate-readonly-role.json
 
 Pushing to `main` redeploys both.
 
+## Transfer to Google Cloud (phase 2)
+
+The site can also create the resources itself. It needs one dedicated Google Cloud project that
+holds a *session account* per visitor, and a master service account that manages them:
+
+```sh
+OPS=easymigrate-ops-XXXXXX   # any unique ID; no billing needed
+gcloud projects create $OPS
+gcloud services enable iam.googleapis.com iamcredentials.googleapis.com \
+  cloudresourcemanager.googleapis.com serviceusage.googleapis.com --project $OPS
+gcloud iam service-accounts create em-master --project $OPS
+for R in roles/iam.serviceAccountAdmin roles/iam.serviceAccountTokenCreator; do
+  gcloud projects add-iam-policy-binding $OPS --condition=None \
+    --member=serviceAccount:em-master@$OPS.iam.gserviceaccount.com --role=$R
+done
+gcloud iam service-accounts keys create master-key.json \
+  --iam-account=em-master@$OPS.iam.gserviceaccount.com
+```
+
+Set on Render: `EASYMIGRATE_GCP_OPERATOR_PROJECT=$OPS` and `EASYMIGRATE_GCP_MASTER_KEY` = the
+whole contents of `master-key.json` (one line). Unset the key to switch transfer off. The key can
+mint tokens for every visitor's session account, so keep it only in Render; rotate it with
+`keys create` / `keys delete` and update the variable.
+
+Visitors grant their own session account roles on their project (the site shows the commands).
+Nothing else of yours is ever in the OpenTofu process: it receives only a one-hour token for that
+visitor's account. Applies run one at a time per instance.
+
+**Free tier:** the app pings its own `/api/health` every 10 minutes (`EASYMIGRATE_SELF_URL`) and
+`.github/workflows/keepalive.yml` pings it from outside, which keeps it from sleeping. Neither stops
+Render restarting the instance, and the free instance has 512 MB: an apply with Cloud SQL or GKE
+is the most likely thing to run out of memory. Starter (~$7/month) removes both risks. A job killed
+this way loses nothing: the Terraform state is in the visitor's own bucket, so Plan then Create
+again continues.
+
 ## Operating it
 
 - Free tiers: the API sleeps after 15 minutes idle and takes up to a minute to wake (the site
