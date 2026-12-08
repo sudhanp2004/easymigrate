@@ -5,9 +5,19 @@ from __future__ import annotations
 from tests.web.helpers import BASE, ORIGIN, H, make_client, start
 
 
+def _all_paths(app) -> set[str]:
+    """Every route path, including those of included routers."""
+    paths: set[str] = set()
+    for route in app.routes:
+        router = getattr(route, "original_router", None)
+        found = router.routes if router is not None else [route]
+        paths |= {r.path for r in found if hasattr(r, "path")}
+    return paths
+
+
 def test_no_plan_apply_destroy_routes(settings):
     _, app = make_client(settings)
-    paths = {route.path for route in app.routes}
+    paths = _all_paths(app)
     for forbidden in ("/api/plan", "/api/apply", "/api/destroy"):
         assert forbidden not in paths
     assert "/api/download" in paths and "/api/scan" in paths
@@ -127,9 +137,9 @@ def test_rate_limit_uses_cloudflare_ip_not_forwarded_for(settings):
 
 
 def test_site_wide_cap_on_new_sessions(settings, monkeypatch):
-    from easymigrate.web import routes
+    from easymigrate.web import api_workspace
 
-    monkeypatch.setattr(routes, "SITE_SESSIONS_PER_HOUR", 3)
+    monkeypatch.setattr(api_workspace, "SITE_SESSIONS_PER_HOUR", 3)
     client, _ = make_client(settings)
     for i in range(3):
         assert (

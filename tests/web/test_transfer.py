@@ -450,7 +450,7 @@ def test_the_app_pings_its_own_health_url_to_stay_awake(settings, monkeypatch):
 
     from fastapi.testclient import TestClient
 
-    from easymigrate.web import app as app_module
+    from easymigrate.web import background as app_module
     from easymigrate.web.app import create_web_app
     from easymigrate.web.store import MemoryStore
 
@@ -473,7 +473,7 @@ def test_the_app_pings_its_own_health_url_to_stay_awake(settings, monkeypatch):
 def test_no_self_ping_when_no_url_is_set(settings, monkeypatch):
     from fastapi.testclient import TestClient
 
-    from easymigrate.web import app as app_module
+    from easymigrate.web import background as app_module
     from easymigrate.web.app import create_web_app
     from easymigrate.web.store import MemoryStore
 

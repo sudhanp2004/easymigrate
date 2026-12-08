@@ -3,21 +3,19 @@
 Every job runs the same pipeline functions as the CLI, with a per-session GCP target and an
 OpenTofu whose environment holds only a short-lived token for that session's account.
 Design: docs/superpowers/specs/2026-12-08-hosted-transfer-design.md.
-
-No `from __future__ import annotations`: FastAPI must evaluate the dependency aliases defined
-inside `register`.
 """
+
+from __future__ import annotations
 
 import json
 import logging
 import re
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import APIRouter, HTTPException
 
 from easymigrate.core import pipeline, registry
 from easymigrate.core.errors import Declined, EasyMigrateError, NotReady
@@ -25,6 +23,8 @@ from easymigrate.core.project import Project, StageInputMissing
 from easymigrate.ir.base import StrictModel
 from easymigrate.ui.jobs import JobAlreadyRunning, JobRecord, JobStore
 from easymigrate.ui.routes.stages import plan_fingerprint
+from easymigrate.web.context import AppContext
+from easymigrate.web.deps import Ctx, Jobs, Proj, Ws
 from easymigrate.web.store import WorkspaceRecord
 from easymigrate.web.workspaces import KILLED_MARKER, WorkspaceManager
 
@@ -65,17 +65,6 @@ class DestroyRequest(StrictModel):
     addresses: list[str]
     remove_protection: bool = False
     delete_state_bucket: bool = False
-
-
-@dataclass
-class Context:
-    manager: WorkspaceManager
-    operator: Any  # registry.GcpOperator | None
-    heavy: Any  # ScanSlots(1)
-    workspace: Callable[..., WorkspaceRecord]
-    project: Callable[..., Project]
-    jobs: Callable[..., JobStore]
-    forget_jobs: Callable[[str], None]
 
 
 def _plugin_dir(manager: WorkspaceManager):
@@ -219,337 +208,350 @@ def _with_unlock(project: Project, tofu: Any, run: Callable[[], Any]) -> Any:
     return result
 
 
-def register(app: FastAPI, ctx: Context) -> None:
-    Ws = Annotated[WorkspaceRecord, Depends(ctx.workspace)]
-    Proj = Annotated[Project, Depends(ctx.project)]
-    Jobs = Annotated[JobStore, Depends(ctx.jobs)]
-    manager, operator, heavy = ctx.manager, ctx.operator, ctx.heavy
+router = APIRouter()
 
-    def need_operator() -> Any:
-        if operator is None:
-            raise HTTPException(status_code=503, detail=_OFF)
-        return operator
 
-    def need_connected(rec: WorkspaceRecord) -> str:
-        if not (rec.gcp_project and rec.gcp_sa):
-            raise HTTPException(status_code=400, detail="Connect Google Cloud first.")
-        return rec.gcp_project
+def _need_operator(ctx: AppContext) -> Any:
+    if ctx.operator is None:
+        raise HTTPException(status_code=503, detail=_OFF)
+    return ctx.operator
 
-    def state_for(rec: WorkspaceRecord, project: Project, store: JobStore) -> dict:
-        services = _services_needed(project)
-        gcp = None
-        if rec.gcp_project and rec.gcp_sa:
-            commands = _gcp_commands(
-                rec.gcp_project,
-                rec.gcp_sa,
-                registry.roles_for(services or set()),
-                registry.services_to_enable(services or set()),
-            )
-            gcp = {"project": rec.gcp_project, "sa_email": rec.gcp_sa, **commands}
-        return {
-            "enabled": operator is not None,
-            "gcp": gcp,
-            "gcp_region": rec.gcp_region,
-            "plan": _plan_view(project),
-            "applied": _applied(store),
-            "has_resources": has_resources(store),
-            "preview": _preview(project),
-            "database_variables": _password_ids(project),
-        }
 
-    def _password_ids(project: Project) -> list[str]:
-        """IR ids of the databases that need a password (asked for before the plan)."""
-        if not project.ir_path.exists():
-            return []
+def _need_connected(rec: WorkspaceRecord) -> str:
+    if not (rec.gcp_project and rec.gcp_sa):
+        raise HTTPException(status_code=400, detail="Connect Google Cloud first.")
+    return rec.gcp_project
+
+
+def _password_ids(project: Project) -> list[str]:
+    """IR ids of the databases that need a password (asked for before the plan)."""
+    if not project.ir_path.exists():
+        return []
+    try:
+        doc = project.read_ir(project.ir_path, produced_by="analyze")
+    except Exception:  # noqa: BLE001 - the page then simply asks for none
+        return []
+    return sorted(registry.database_password_variables(doc))
+
+
+def _state_for(ctx: AppContext, rec: WorkspaceRecord, project: Project, store: JobStore) -> dict:
+    services = _services_needed(project)
+    gcp = None
+    if rec.gcp_project and rec.gcp_sa:
+        commands = _gcp_commands(
+            rec.gcp_project,
+            rec.gcp_sa,
+            registry.roles_for(services or set()),
+            registry.services_to_enable(services or set()),
+        )
+        gcp = {"project": rec.gcp_project, "sa_email": rec.gcp_sa, **commands}
+    return {
+        "enabled": ctx.operator is not None,
+        "gcp": gcp,
+        "gcp_region": rec.gcp_region,
+        "plan": _plan_view(project),
+        "applied": _applied(store),
+        "has_resources": has_resources(store),
+        "preview": _preview(project),
+        "database_variables": _password_ids(project),
+    }
+
+
+def _start_job(
+    ctx: AppContext,
+    rec: WorkspaceRecord,
+    project: Project,
+    store: JobStore,
+    stage: str,
+    work: Callable[[Callable[[str], None], Any, Any], None],
+) -> JobRecord:
+    """Start a heavy (OpenTofu) job: one at a time per instance, capped across the server,
+    run with a session token and a timeout, archived when it ends."""
+    operator = _need_operator(ctx)
+    gcp_project = _need_connected(rec)
+    if store.active() is not None:
+        raise HTTPException(status_code=409, detail="A job is already running.")
+    if not ctx.store.hit("heavy:site", 3600, HEAVY_JOBS_PER_HOUR):
+        raise HTTPException(
+            status_code=503,
+            detail="EasyMigrate is very busy right now. Try again in a little while.",
+        )
+    if not ctx.heavy.acquire(rec.id):
+        raise HTTPException(
+            status_code=503,
+            detail="EasyMigrate is busy building for someone else. Try again in a minute.",
+        )
+
+    def run(stream: Callable[[str], None]) -> None:
+        session = operator.session(rec.id, gcp_project)
+        tofu = registry.new_tofu(
+            registry.ensure_tofu(),
+            project.terraform_dir,
+            session.tofu_env(_plugin_dir(ctx.manager)),
+            timeout_s=TOFU_TIMEOUT_S,
+        )
+        work(stream, session, tofu)
+
+    def finished(record: JobRecord) -> None:
+        ctx.heavy.release(rec.id)
         try:
-            doc = project.read_ir(project.ir_path, produced_by="analyze")
-        except Exception:  # noqa: BLE001 - the page then simply asks for none
-            return []
-        return sorted(registry.database_password_variables(doc))
+            ctx.manager.commit(rec)
+        except Exception as exc:  # noqa: BLE001 - shown to the visitor instead
+            log.warning("could not keep %s for workspace %s: %s", stage, rec.ws8, exc)
+            store.mark_failed(record.id, str(exc))
 
-    def start(
-        rec: WorkspaceRecord,
-        project: Project,
-        store: JobStore,
-        stage: str,
-        work: Callable[[Callable[[str], None], Any, Any], None],
-    ) -> JobRecord:
-        need_operator()
-        gcp_project = need_connected(rec)
-        if store.active() is not None:
-            raise HTTPException(status_code=409, detail="A job is already running.")
-        if not manager.store.hit("heavy:site", 3600, HEAVY_JOBS_PER_HOUR):
-            raise HTTPException(
-                status_code=503,
-                detail="EasyMigrate is very busy right now. Try again in a little while.",
-            )
-        if not heavy.acquire(rec.id):
-            raise HTTPException(
-                status_code=503,
-                detail="EasyMigrate is busy building for someone else. Try again in a minute.",
-            )
+    try:
+        return store.start(stage, run, on_finish=finished)
+    except JobAlreadyRunning:
+        ctx.heavy.release(rec.id)
+        raise HTTPException(status_code=409, detail="A job is already running.") from None
+    except BaseException:
+        ctx.heavy.release(rec.id)
+        raise
 
-        def run(stream: Callable[[str], None]) -> None:
-            session = operator.session(rec.id, gcp_project)
-            tofu = registry.new_tofu(
-                registry.ensure_tofu(),
-                project.terraform_dir,
-                session.tofu_env(_plugin_dir(manager)),
-                timeout_s=TOFU_TIMEOUT_S,
-            )
-            work(stream, session, tofu)
 
-        def finished(record: JobRecord) -> None:
-            heavy.release(rec.id)
-            try:
-                manager.commit(rec)
-            except Exception as exc:  # noqa: BLE001 - shown to the visitor instead
-                log.warning("could not keep %s for workspace %s: %s", stage, rec.ws8, exc)
-                store.mark_failed(record.id, str(exc))
+@router.get("/api/transfer")
+def get_transfer(rec: Ws, project: Proj, store: Jobs, ctx: Ctx) -> dict:
+    return _state_for(ctx, rec, project, store)
+
+
+@router.post("/api/transfer/connect")
+def connect(body: ConnectRequest, rec: Ws, project: Proj, store: Jobs, ctx: Ctx) -> dict:
+    operator = _need_operator(ctx)
+    if store.active() is not None:
+        raise HTTPException(status_code=409, detail="A job is running. Wait for it to finish.")
+    if project.load_config().source is None:
+        raise HTTPException(status_code=400, detail="Scan your AWS account first.")
+    if not ctx.store.hit(f"gcp-connect:{rec.id}", 86400, CONNECTS_PER_DAY):
+        raise HTTPException(status_code=429, detail="Too many attempts today. Try tomorrow.")
+    gcp_project = body.gcp_project.strip()
+    if not GCP_PROJECT.match(gcp_project):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "That isn't a valid Google Cloud project ID: 6–30 lowercase letters, digits "
+                "or hyphens, starting with a letter. It is the ID, not the display name."
+            ),
+        )
+    if has_resources(store) and rec.gcp_project and gcp_project != rec.gcp_project:
+        raise HTTPException(
+            status_code=409,
+            detail="Destroy what was created in the old project before changing it.",
+        )
+    try:
+        rec.gcp_sa = operator.ensure_service_account(rec.id)
+    except registry.GcpAccessError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from None
+    rec.gcp_project = gcp_project
+    ctx.store.update(rec)
+    return _state_for(ctx, rec, project, store)
+
+
+@router.post("/api/transfer/test")
+def test_access(rec: Ws, project: Proj, ctx: Ctx) -> dict:
+    operator = _need_operator(ctx)
+    gcp_project = _need_connected(rec)
+    if not ctx.store.hit(f"gcp-test:{rec.id}", 86400, TESTS_PER_DAY):
+        raise HTTPException(status_code=429, detail="Too many checks today. Try tomorrow.")
+    try:
+        session = operator.session(rec.id, gcp_project)
+        missing = session.missing_roles(_services_needed(project) or set())
+    except registry.GcpAccessError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    return {"ok": not missing, "missing_roles": missing}
+
+
+@router.post("/api/transfer/disconnect")
+def disconnect(rec: Ws, project: Proj, store: Jobs, ctx: Ctx) -> dict:
+    operator = _need_operator(ctx)
+    if store.active() is not None:
+        raise HTTPException(status_code=409, detail="A job is running. Wait for it to finish.")
+    if has_resources(store):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Destroy what was created first. Disconnecting would remove the button "
+                "that deletes it."
+            ),
+        )
+    try:
+        operator.delete_service_account(rec.id)
+    except registry.GcpAccessError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from None
+    rec.gcp_project = rec.gcp_sa = rec.gcp_region = None
+    ctx.store.update(rec)
+    return _state_for(ctx, rec, project, store)
+
+
+@router.post("/api/transfer/plan", status_code=202)
+def start_plan(body: PlanRequest, rec: Ws, project: Proj, store: Jobs, ctx: Ctx) -> JobRecord:
+    _need_operator(ctx)
+    gcp_project = _need_connected(rec)
+    region = (body.gcp_region or "").strip() or None
+    if region is not None and not GCP_REGION.match(region):
+        raise HTTPException(status_code=400, detail="That isn't a Google Cloud region name.")
+    if not ctx.store.hit(f"plan:{rec.id}", 86400, PLANS_PER_DAY):
+        raise HTTPException(
+            status_code=429, detail="You've reached today's limit of plans. Try tomorrow."
+        )
+
+    def work(stream: Callable[[str], None], session: Any, tofu: Any) -> None:
+        _with_unlock(
+            project,
+            tofu,
+            lambda: pipeline.plan(
+                project,
+                gcp_project=gcp_project,
+                gcp_region=region,
+                confirm_bucket=lambda _name: True,
+                db_passwords=body.db_passwords,
+                ask_password=None,
+                tofu=tofu,
+                gcp=session.target,
+                stream=stream,
+            ),
+        )
+        target = project.load_config().target
+        rec.gcp_region = target.region if target else region
+        ctx.store.update(rec)
+
+    return _start_job(ctx, rec, project, store, "plan", work)
+
+
+@router.post("/api/transfer/apply", status_code=202)
+def start_apply(body: ApplyRequest, rec: Ws, project: Proj, store: Jobs, ctx: Ctx) -> JobRecord:
+    _need_operator(ctx)
+    _need_connected(rec)
+    current = plan_fingerprint(project)
+    if current is None or current != body.plan_fingerprint:
+        raise HTTPException(
+            status_code=409, detail="The plan changed since you reviewed it. Plan again."
+        )
+    planned_for = project.load_config().target
+    if planned_for is None or planned_for.project != rec.gcp_project:
+        raise HTTPException(
+            status_code=409, detail="This plan was made for another project. Plan again."
+        )
+    if not ctx.store.hit(f"apply:{rec.id}", 86400, APPLIES_PER_DAY):
+        raise HTTPException(
+            status_code=429, detail="You've reached today's limit of applies. Try tomorrow."
+        )
+
+    def work(stream: Callable[[str], None], session: Any, tofu: Any) -> None:
+        target = project.load_config().target
+        assert target is not None  # checked above
+        bucket = pipeline.state_bucket_name(target.project)
+
+        def run() -> None:
+            # `.terraform/` is not archived, so a restored workspace must init first.
+            tofu.init(backend_config={"bucket": bucket, "prefix": "easymigrate"})
+            pipeline.apply(project, confirm=lambda _summary: True, stream=stream, tofu=tofu)
 
         try:
-            return store.start(stage, run, on_finish=finished)
-        except JobAlreadyRunning:
-            heavy.release(rec.id)
-            raise HTTPException(status_code=409, detail="A job is already running.") from None
-        except BaseException:
-            heavy.release(rec.id)
-            raise
+            _with_unlock(project, tofu, run)
+        except EasyMigrateError as exc:
+            raise _in_plain_words(exc, "Make the plan again, then create again.") from exc
+        finally:
+            # An attempt consumes the plan whatever came of it: the saved plan holds the
+            # database passwords in plain text, and after a partial apply it is stale anyway.
+            for leftover in (project.secrets_path, project.tfplan_path, project.plan_lock_path):
+                leftover.unlink(missing_ok=True)
 
-    @app.get("/api/transfer")
-    def get_transfer(rec: Ws, project: Proj, store: Jobs) -> dict:
-        return state_for(rec, project, store)
+    return _start_job(ctx, rec, project, store, "apply", work)
 
-    @app.post("/api/transfer/connect")
-    def connect(body: ConnectRequest, rec: Ws, project: Proj, store: Jobs) -> dict:
-        need_operator()
-        if store.active() is not None:
-            raise HTTPException(status_code=409, detail="A job is running. Wait for it to finish.")
-        if project.load_config().source is None:
-            raise HTTPException(status_code=400, detail="Scan your AWS account first.")
-        if not manager.store.hit(f"gcp-connect:{rec.id}", 86400, CONNECTS_PER_DAY):
-            raise HTTPException(status_code=429, detail="Too many attempts today. Try tomorrow.")
-        gcp_project = body.gcp_project.strip()
-        if not GCP_PROJECT.match(gcp_project):
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    "That isn't a valid Google Cloud project ID: 6–30 lowercase letters, digits "
-                    "or hyphens, starting with a letter. It is the ID, not the display name."
-                ),
-            )
-        if has_resources(store) and rec.gcp_project and gcp_project != rec.gcp_project:
-            raise HTTPException(
-                status_code=409,
-                detail="Destroy what was created in the old project before changing it.",
-            )
+
+@router.post("/api/transfer/inspect", status_code=202)
+def start_inspect(rec: Ws, project: Proj, store: Jobs, ctx: Ctx) -> JobRecord:
+    """Read what is in the Terraform state, for the destroy confirmation."""
+    if not ctx.store.hit(f"inspect:{rec.id}", 86400, INSPECTS_PER_DAY):
+        raise HTTPException(status_code=429, detail="Too many looks today. Try tomorrow.")
+
+    def work(stream: Callable[[str], None], session: Any, tofu: Any) -> None:
+        seen: dict[str, Any] = {}
+
+        def confirm(summary: Any) -> bool:
+            seen["summary"] = summary
+            return False
+
         try:
-            rec.gcp_sa = operator.ensure_service_account(rec.id)
-        except registry.GcpAccessError as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from None
-        rec.gcp_project = gcp_project
-        manager.store.update(rec)
-        return state_for(rec, project, store)
-
-    @app.post("/api/transfer/test")
-    def test_access(rec: Ws, project: Proj) -> dict:
-        need_operator()
-        gcp_project = need_connected(rec)
-        if not manager.store.hit(f"gcp-test:{rec.id}", 86400, TESTS_PER_DAY):
-            raise HTTPException(status_code=429, detail="Too many checks today. Try tomorrow.")
-        try:
-            session = operator.session(rec.id, gcp_project)
-            missing = session.missing_roles(_services_needed(project) or set())
-        except registry.GcpAccessError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from None
-        return {"ok": not missing, "missing_roles": missing}
-
-    @app.post("/api/transfer/disconnect")
-    def disconnect(rec: Ws, project: Proj, store: Jobs) -> dict:
-        need_operator()
-        if store.active() is not None:
-            raise HTTPException(status_code=409, detail="A job is running. Wait for it to finish.")
-        if has_resources(store):
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    "Destroy what was created first. Disconnecting would remove the button "
-                    "that deletes it."
-                ),
-            )
-        try:
-            operator.delete_service_account(rec.id)
-        except registry.GcpAccessError as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from None
-        rec.gcp_project = rec.gcp_sa = rec.gcp_region = None
-        manager.store.update(rec)
-        return state_for(rec, project, store)
-
-    @app.post("/api/transfer/plan", status_code=202)
-    def start_plan(body: PlanRequest, rec: Ws, project: Proj, store: Jobs) -> JobRecord:
-        need_operator()
-        gcp_project = need_connected(rec)
-        region = (body.gcp_region or "").strip() or None
-        if region is not None and not GCP_REGION.match(region):
-            raise HTTPException(status_code=400, detail="That isn't a Google Cloud region name.")
-        if not manager.store.hit(f"plan:{rec.id}", 86400, PLANS_PER_DAY):
-            raise HTTPException(
-                status_code=429, detail="You've reached today's limit of plans. Try tomorrow."
-            )
-
-        def work(stream, session, tofu) -> None:
             _with_unlock(
                 project,
                 tofu,
-                lambda: pipeline.plan(
+                lambda: pipeline.destroy(
                     project,
-                    gcp_project=gcp_project,
-                    gcp_region=region,
-                    confirm_bucket=lambda _name: True,
-                    db_passwords=body.db_passwords,
-                    ask_password=None,
+                    confirm=confirm,
+                    stream=stream,
+                    remove_protection=True,
                     tofu=tofu,
                     gcp=session.target,
-                    stream=stream,
                 ),
             )
-            target = project.load_config().target
-            rec.gcp_region = target.region if target else region
-            manager.store.update(rec)
+        except Declined:
+            pass  # asking, not destroying: confirm() above said no on purpose
+        summary = seen.get("summary")
+        project.write_json(
+            project.dir / PREVIEW_FILE,
+            {
+                "gcp_project": rec.gcp_project,
+                "addresses": list(summary.addresses) if summary else [],
+                "protected": list(summary.protected) if summary else [],
+                "at": datetime.now(UTC).isoformat(timespec="seconds"),
+            },
+        )
 
-        return start(rec, project, store, "plan", work)
+    return _start_job(ctx, rec, project, store, "inspect", work)
 
-    @app.post("/api/transfer/apply", status_code=202)
-    def start_apply(body: ApplyRequest, rec: Ws, project: Proj, store: Jobs) -> JobRecord:
-        need_operator()
-        need_connected(rec)
-        current = plan_fingerprint(project)
-        if current is None or current != body.plan_fingerprint:
-            raise HTTPException(
-                status_code=409, detail="The plan changed since you reviewed it. Plan again."
-            )
-        planned_for = project.load_config().target
-        if planned_for is None or planned_for.project != rec.gcp_project:
-            raise HTTPException(
-                status_code=409, detail="This plan was made for another project. Plan again."
-            )
-        if not manager.store.hit(f"apply:{rec.id}", 86400, APPLIES_PER_DAY):
-            raise HTTPException(
-                status_code=429, detail="You've reached today's limit of applies. Try tomorrow."
-            )
 
-        def work(stream, session, tofu) -> None:
-            target = project.load_config().target
-            bucket = pipeline.state_bucket_name(target.project)
+@router.post("/api/transfer/destroy", status_code=202)
+def start_destroy(body: DestroyRequest, rec: Ws, project: Proj, store: Jobs, ctx: Ctx) -> JobRecord:
+    approved = sorted(body.addresses)
+    if not approved:
+        raise HTTPException(status_code=400, detail="Nothing was selected to destroy.")
+    if not ctx.store.hit(f"destroy:{rec.id}", 86400, DESTROYS_PER_DAY):
+        raise HTTPException(status_code=429, detail="Too many attempts today. Try tomorrow.")
 
-            def run() -> None:
-                # `.terraform/` is not archived, so a restored workspace must init first.
-                tofu.init(backend_config={"bucket": bucket, "prefix": "easymigrate"})
-                pipeline.apply(project, confirm=lambda _summary: True, stream=stream, tofu=tofu)
+    def work(stream: Callable[[str], None], session: Any, tofu: Any) -> None:
+        confirmed = {"yes": False}
 
-            try:
-                _with_unlock(project, tofu, run)
-            except EasyMigrateError as exc:
-                raise _in_plain_words(exc, "Make the plan again, then create again.") from exc
-            finally:
-                # An attempt consumes the plan whatever came of it: the saved plan holds the
-                # database passwords in plain text, and after a partial apply it is stale anyway.
-                for leftover in (project.secrets_path, project.tfplan_path, project.plan_lock_path):
-                    leftover.unlink(missing_ok=True)
+        def confirm(summary: Any) -> bool:
+            # Everything still in the state must be on the list the visitor saw. Fewer is
+            # fine: a retry after a lost connection finds some already gone.
+            if not set(summary.addresses) <= set(approved):
+                raise EasyMigrateError(
+                    "What exists in Google Cloud changed since you looked. "
+                    "Check again before destroying."
+                )
+            confirmed["yes"] = True
+            return True
 
-        return start(rec, project, store, "apply", work)
-
-    @app.post("/api/transfer/inspect", status_code=202)
-    def start_inspect(rec: Ws, project: Proj, store: Jobs) -> JobRecord:
-        """Read what is in the Terraform state, for the destroy confirmation."""
-        if not manager.store.hit(f"inspect:{rec.id}", 86400, INSPECTS_PER_DAY):
-            raise HTTPException(status_code=429, detail="Too many looks today. Try tomorrow.")
-
-        def work(stream, session, tofu) -> None:
-            seen: dict[str, Any] = {}
-
-            def confirm(summary: Any) -> bool:
-                seen["summary"] = summary
-                return False
-
-            try:
-                _with_unlock(
+        pipeline.ensure_password_placeholders(project)
+        try:
+            _retry_lost_connection(
+                lambda: _with_unlock(
                     project,
                     tofu,
                     lambda: pipeline.destroy(
                         project,
                         confirm=confirm,
                         stream=stream,
-                        remove_protection=True,
+                        remove_protection=body.remove_protection,
                         tofu=tofu,
                         gcp=session.target,
                     ),
-                )
-            except Declined:
-                pass  # asking, not destroying: confirm() above said no on purpose
-            summary = seen.get("summary")
-            project.write_json(
-                project.dir / PREVIEW_FILE,
-                {
-                    "gcp_project": rec.gcp_project,
-                    "addresses": list(summary.addresses) if summary else [],
-                    "protected": list(summary.protected) if summary else [],
-                    "at": datetime.now(UTC).isoformat(timespec="seconds"),
-                },
+                ),
+                stream,
             )
+        except Declined:
+            raise
+        except EasyMigrateError as exc:
+            raise _in_plain_words(exc, "Then press Delete again.") from exc
+        if body.delete_state_bucket and confirmed["yes"]:
+            # Only after resources were really confirmed and destroyed: an empty state
+            # with a non-empty approved list must never delete the bucket unasked.
+            gcp_project = rec.gcp_project or ""
+            stream("Deleting the state bucket")
+            session.target.delete_bucket(gcp_project, pipeline.state_bucket_name(gcp_project))
+        project.secrets_path.unlink(missing_ok=True)
+        (project.dir / PREVIEW_FILE).unlink(missing_ok=True)
 
-        return start(rec, project, store, "inspect", work)
-
-    @app.post("/api/transfer/destroy", status_code=202)
-    def start_destroy(body: DestroyRequest, rec: Ws, project: Proj, store: Jobs) -> JobRecord:
-        approved = sorted(body.addresses)
-        if not approved:
-            raise HTTPException(status_code=400, detail="Nothing was selected to destroy.")
-        if not manager.store.hit(f"destroy:{rec.id}", 86400, DESTROYS_PER_DAY):
-            raise HTTPException(status_code=429, detail="Too many attempts today. Try tomorrow.")
-
-        def work(stream, session, tofu) -> None:
-            confirmed = {"yes": False}
-
-            def confirm(summary: Any) -> bool:
-                # Everything still in the state must be on the list the visitor saw. Fewer is
-                # fine: a retry after a lost connection finds some already gone.
-                if not set(summary.addresses) <= set(approved):
-                    raise EasyMigrateError(
-                        "What exists in Google Cloud changed since you looked. "
-                        "Check again before destroying."
-                    )
-                confirmed["yes"] = True
-                return True
-
-            pipeline.ensure_password_placeholders(project)
-            try:
-                _retry_lost_connection(
-                    lambda: _with_unlock(
-                        project,
-                        tofu,
-                        lambda: pipeline.destroy(
-                            project,
-                            confirm=confirm,
-                            stream=stream,
-                            remove_protection=body.remove_protection,
-                            tofu=tofu,
-                            gcp=session.target,
-                        ),
-                    ),
-                    stream,
-                )
-            except Declined:
-                raise
-            except EasyMigrateError as exc:
-                raise _in_plain_words(exc, "Then press Delete again.") from exc
-            if body.delete_state_bucket and confirmed["yes"]:
-                # Only after resources were really confirmed and destroyed: an empty state
-                # with a non-empty approved list must never delete the bucket unasked.
-                gcp_project = rec.gcp_project or ""
-                stream("Deleting the state bucket")
-                session.target.delete_bucket(gcp_project, pipeline.state_bucket_name(gcp_project))
-            project.secrets_path.unlink(missing_ok=True)
-            (project.dir / PREVIEW_FILE).unlink(missing_ok=True)
-
-        return start(rec, project, store, "destroy", work)
+    return _start_job(ctx, rec, project, store, "destroy", work)
