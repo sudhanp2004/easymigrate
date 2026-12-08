@@ -1,6 +1,6 @@
 {
   "AWSTemplateFormatVersion": "2010-09-09",
-  "Description": "EasyMigrate read-only access: one IAM role that only EasyMigrate (easymigrate.sudhan.tech) can use, and only with your session's external ID. It can read your infrastructure configuration and cannot change anything. Delete this stack to remove access.",
+  "Description": "EasyMigrate read-only access: one IAM role that only EasyMigrate (the EasyMigrate service) can use, and only with your session's external ID. It can read your infrastructure configuration and cannot change anything. Delete this stack to remove access.",
   "Parameters": {
     "ExternalId": {
       "Type": "String",

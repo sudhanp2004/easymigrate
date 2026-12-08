@@ -70,20 +70,25 @@ def test_render_yaml_starts_web_factory():
     } <= keys
 
 
-def test_vercel_points_at_api():
-    vercel = json.loads((ROOT / "frontend/vercel.json").read_text())
-    assert vercel["buildCommand"] == "npm run build:hosted"
-    assert vercel["outputDirectory"] == "dist"
-    headers = {h["key"]: h["value"] for h in vercel["headers"][0]["headers"]}
+def test_render_builds_and_serves_the_web_app_from_the_same_address():
+    blueprint = yaml.safe_load((ROOT / "render.yaml").read_text())
+    service = blueprint["services"][0]
+    assert "npm run build:hosted" in service["buildCommand"]
+    env = {e["key"]: e.get("value") for e in service["envVars"]}
+    assert env["EASYMIGRATE_STATIC_DIR"] == "frontend/dist"
+    # one address for site and API: cookies stay first-party
     assert (
-        "connect-src 'self' https://api.easymigrate.sudhan.tech"
-        in headers["Content-Security-Policy"]
+        env["EASYMIGRATE_WEB_ORIGIN"]
+        == env["EASYMIGRATE_API_ORIGIN"]
+        == env["EASYMIGRATE_SELF_URL"]
     )
+    assert not any("sudhan" in str(v) for v in env.values())
+    assert (ROOT / "frontend/.env.hosted").read_text().count("VITE_API_BASE=\n") == 1
 
 
 def test_keepalive_workflow_pings_the_api_every_ten_minutes():
     workflow = yaml.safe_load((ROOT / ".github/workflows/keepalive.yml").read_text())
     assert workflow[True]["schedule"] == [{"cron": "*/10 * * * *"}]  # `on:` parses as True
     (job,) = workflow["jobs"].values()
-    assert "https://api.easymigrate.sudhan.tech/api/health" in job["steps"][0]["run"]
+    assert "https://easymigrate-api.onrender.com/api/health" in job["steps"][0]["run"]
     assert workflow["permissions"] == {}

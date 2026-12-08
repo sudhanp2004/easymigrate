@@ -14,7 +14,7 @@ def make_settings(tmp_path: Path, **overrides) -> WebSettings:
     values = dict(
         database_url=None,
         data_key=Fernet.generate_key().decode(),
-        origin="https://easymigrate.sudhan.tech",
+        origin="https://easymigrate.example",
         cfn_template_url="https://easymigrate-public.s3.amazonaws.com/deploy/role.json",
         dev=False,
         data_dir=tmp_path / "data",

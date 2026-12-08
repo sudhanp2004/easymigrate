@@ -28,10 +28,7 @@ export function SiteLayout({ children }: { children: ReactNode }) {
       <footer className="h-footer">
         <p>
           EasyMigrate · free, read-only report · <Link to="/guide">Guide</Link> ·{' '}
-          <Link to="/privacy">Privacy</Link> ·{' '}
-          <a href="https://github.com/sudhanp2004/easymigrate" target="_blank" rel="noopener noreferrer">
-            Command-line version
-          </a>
+          <Link to="/privacy">Privacy</Link>
         </p>
         <p className="h-hint">Provided as is, without warranty. Always review the plan before you apply it.</p>
       </footer>

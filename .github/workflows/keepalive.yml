@@ -16,4 +16,4 @@ jobs:
     timeout-minutes: 3
     steps:
       - name: Request the health endpoint
-        run: curl -fsS --max-time 90 --retry 2 --retry-delay 10 https://api.easymigrate.sudhan.tech/api/health
+        run: curl -fsS --max-time 90 --retry 2 --retry-delay 10 https://easymigrate-api.onrender.com/api/health

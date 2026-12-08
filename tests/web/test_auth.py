@@ -17,7 +17,7 @@ from tests.web.test_download import _ready
 
 GOOGLE = OAuthCredentials("google-id", "google-secret")
 GITHUB = OAuthCredentials("github-id", "github-secret")
-SITE = "https://easymigrate.sudhan.tech"
+SITE = "https://easymigrate.example"
 
 
 class FakeProviders:
@@ -113,7 +113,9 @@ def test_login_sends_the_visitor_to_the_provider_with_state_and_pkce(world):
     query = parse_qs(urlparse(location).query)
     assert location.startswith("https://accounts.google.com/o/oauth2/v2/auth?")
     assert query["client_id"] == ["google-id"]
-    assert query["redirect_uri"] == ["https://api.easymigrate.sudhan.tech/api/auth/callback/google"]
+    assert query["redirect_uri"] == [
+        "https://easymigrate-api.onrender.com/api/auth/callback/google"
+    ]
     assert query["scope"] == ["openid email profile"]
     assert query["code_challenge_method"] == ["S256"] and query["code_challenge"][0]
     assert state.count(".") == 1

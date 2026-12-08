@@ -6,7 +6,7 @@ and listed per release.
 
 ## Unreleased
 
-- **Hosted free report** at https://easymigrate.sudhan.tech: connect AWS through a read-only
+- **Hosted free report** at https://easymigrate-api.onrender.com: connect AWS through a read-only
   CloudFormation role (external ID per session, no keys), scan, review differences, choose
   decisions and download the GCP Terraform + report. No GCP access, no apply. Anonymous
   workspaces, encrypted, deleted after 7 days. Deployment: `deploy/README.md`.

@@ -10,8 +10,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-DEFAULT_ORIGIN = "https://easymigrate.sudhan.tech"
-DEFAULT_API_ORIGIN = "https://api.easymigrate.sudhan.tech"
+DEFAULT_ORIGIN = "https://easymigrate-api.onrender.com"
+DEFAULT_API_ORIGIN = "https://easymigrate-api.onrender.com"
 
 
 class SettingsError(RuntimeError):
@@ -46,6 +46,8 @@ class WebSettings:
     # Pinned to the provider's own id, not an email: an address can pass to another person.
     admin_users: frozenset[str] = field(default_factory=frozenset)
     session_days: int = 30
+    # The built web app (frontend/dist) to serve from this same address; None = API only.
+    static_dir: Path | None = None
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> WebSettings:
@@ -70,6 +72,9 @@ class WebSettings:
             admin_users=frozenset(
                 u.strip() for u in env.get("EASYMIGRATE_ADMIN_USERS", "").split(",") if u.strip()
             ),
+            static_dir=Path(env["EASYMIGRATE_STATIC_DIR"])
+            if env.get("EASYMIGRATE_STATIC_DIR")
+            else None,
             dev=dev,
             data_dir=Path(
                 env.get("EASYMIGRATE_DATA_DIR") or Path(tempfile.gettempdir()) / "easymigrate-web"
@@ -103,6 +108,8 @@ class WebSettings:
             ):
                 if not value.startswith("https://"):
                     problems.append(f"{name} must be an https URL")
+        if self.static_dir is not None and not (self.static_dir / "index.html").is_file():
+            problems.append(f"EASYMIGRATE_STATIC_DIR has no index.html: {self.static_dir}")
         if bool(self.gcp_master_key) != bool(self.gcp_operator_project):
             problems.append(
                 "set both EASYMIGRATE_GCP_OPERATOR_PROJECT and EASYMIGRATE_GCP_MASTER_KEY, "

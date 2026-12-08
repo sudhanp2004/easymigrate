@@ -2,7 +2,7 @@
 
 Migrates cloud infrastructure from AWS to GCP. It scans the live source cloud, builds an intent-level intermediate representation, shows every difference between the clouds with safe default handling, generates Terraform, and applies it only after you approve.
 
-**Try it without installing:** https://easymigrate.sudhan.tech gives a free, read-only
+**Try it without installing:** https://easymigrate-api.onrender.com gives a free, read-only
 migration report in the browser (connect AWS, review the differences, download the GCP
 Terraform). The command-line version below also plans, applies and undoes for you.
 

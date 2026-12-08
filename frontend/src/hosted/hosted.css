@@ -1,4 +1,4 @@
-/* Hosted site (easymigrate.sudhan.tech). Loaded only by HostedApp, on top of styles.css. */
+/* Hosted site (served by the API). Loaded only by HostedApp, on top of styles.css. */
 :root {
   --h-ink: #14171f;
   --h-muted: #5b6272;

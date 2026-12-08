@@ -47,4 +47,4 @@ prints and try again.
   `tofu init -migrate-state`.
 - To delete everything this created: `tofu destroy` in the `terraform` folder.
 - Prefer EasyMigrate to plan, apply and undo for you? Use the command-line version:
-  https://github.com/sudhanp2004/easymigrate
+  see the project's page on GitHub (search for "easymigrate").

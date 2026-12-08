@@ -11,8 +11,8 @@ from easymigrate.web.app import create_web_app
 from easymigrate.web.models import User
 from easymigrate.web.store import MemoryStore
 
-BASE = "https://api.easymigrate.sudhan.tech"
-ORIGIN = "https://easymigrate.sudhan.tech"
+BASE = "https://api.easymigrate.example"
+ORIGIN = "https://easymigrate.example"
 H = {"X-EasyMigrate": "1", "Origin": ORIGIN}
 ROLE = "arn:aws:iam::123456789012:role/EasyMigrateReadOnly-abcd1234"
 

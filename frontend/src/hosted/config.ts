@@ -1,4 +1,4 @@
-// The hosted build (easymigrate.sudhan.tech) is the same React app built with
+// The hosted build (the public site) is the same React app built with
 // `--mode hosted` (.env.hosted). Read at call time so tests can stub the env per test.
 
 export function isHosted(): boolean {

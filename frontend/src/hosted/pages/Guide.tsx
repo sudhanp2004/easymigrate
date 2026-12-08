@@ -147,11 +147,8 @@ tofu apply    # creates it after you type "yes"`}</pre>
           Yes. At the end choose <strong>Move it for me</strong>. You give EasyMigrate access to one Google
           Cloud project (a few commands, shown on screen), review a plan listing exactly what will be
           created, tick that you accept the cost, and press Create. A <strong>Delete</strong> button
-          removes everything it created. The{' '}
-          <a href="https://github.com/sudhanp2004/easymigrate" target="_blank" rel="noopener noreferrer">
-            command-line version
-          </a>{' '}
-          does the same from your own computer.
+          removes everything it created. The command-line version does the same from your own
+          computer.
         </p>
         <h3>Is it safe to give it access to my Google Cloud project?</h3>
         <p>

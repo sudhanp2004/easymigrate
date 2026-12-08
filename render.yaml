@@ -1,4 +1,4 @@
-# Render Blueprint for the hosted API (api.easymigrate.sudhan.tech). See deploy/README.md.
+# Render Blueprint for the hosted site and its API, one service at one address. See deploy/README.md.
 services:
   - type: web
     name: easymigrate-api
@@ -6,7 +6,9 @@ services:
     plan: free
     region: singapore
     branch: main
-    buildCommand: pip install uv && uv sync --frozen --extra web --no-dev --python "$(which python)"
+    # Builds the web app too (frontend/dist), which the API serves. Node comes with the image;
+    # if it does not, nodeenv fetches one.
+    buildCommand: pip install uv && uv sync --frozen --extra web --no-dev --python "$(which python)" && (command -v npm >/dev/null || (pip install nodeenv && nodeenv --prebuilt --node=lts .nenv)) && export PATH="$PWD/.nenv/bin:$PATH" && cd frontend && npm ci && npm run build:hosted
     startCommand: .venv/bin/uvicorn easymigrate.web.app:create_web_app --factory --host 0.0.0.0 --port $PORT --no-access-log
     healthCheckPath: /api/health
     autoDeploy: true
@@ -14,7 +16,9 @@ services:
       - key: PYTHON_VERSION
         value: 3.12.7
       - key: EASYMIGRATE_WEB_ORIGIN
-        value: https://easymigrate.sudhan.tech
+        value: https://easymigrate-api.onrender.com
+      - key: EASYMIGRATE_STATIC_DIR
+        value: frontend/dist
       - key: DATABASE_URL
         sync: false
       - key: EASYMIGRATE_DATA_KEY
@@ -31,10 +35,10 @@ services:
       - key: EASYMIGRATE_GCP_MASTER_KEY
         sync: false
       - key: EASYMIGRATE_SELF_URL
-        value: https://api.easymigrate.sudhan.tech
+        value: https://easymigrate-api.onrender.com
       # Accounts. A provider shows only if both its id and secret are set. See deploy/README.md.
       - key: EASYMIGRATE_API_ORIGIN
-        value: https://api.easymigrate.sudhan.tech
+        value: https://easymigrate-api.onrender.com
       - key: EASYMIGRATE_GOOGLE_CLIENT_ID
         sync: false
       - key: EASYMIGRATE_GOOGLE_CLIENT_SECRET

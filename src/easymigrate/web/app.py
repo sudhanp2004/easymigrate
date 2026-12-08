@@ -8,7 +8,7 @@ from typing import Any
 from fastapi import FastAPI
 
 from easymigrate.core import registry
-from easymigrate.web import background, errors, logging_setup, middleware, routes
+from easymigrate.web import background, errors, logging_setup, middleware, routes, static_site
 from easymigrate.web.context import HEAVY_SLOT_TTL, AppContext, ScanSlots
 from easymigrate.web.settings import WebSettings
 from easymigrate.web.store import MemoryStore, PostgresStore, Store
@@ -65,4 +65,6 @@ def create_web_app(
     middleware.install(app, settings)
     errors.install(app)
     routes.register(app)
+    if settings.static_dir is not None:
+        static_site.install(app, settings.static_dir)
     return app
