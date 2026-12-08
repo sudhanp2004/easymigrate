@@ -562,3 +562,70 @@ def test_a_failed_destroy_says_how_to_continue(world, tofu, monkeypatch):
     assert "Delete that one resource" in error
     assert "`easymigrate" not in error
     assert error.endswith("Then press Delete again.")
+
+
+def test_destroy_tries_again_when_the_connection_drops(world, tofu, monkeypatch):
+    from easymigrate.web import transfer
+
+    monkeypatch.setattr(transfer, "_RETRY_PAUSE_S", 0)
+    client, _, _, _, project = world
+    _connect(client)
+    monkeypatch.setattr(pipeline, "ensure_password_placeholders", lambda proj: False)
+    calls = {"n": 0}
+
+    def flaky(proj, *, confirm, stream, **kwargs):
+        calls["n"] += 1
+        if calls["n"] < 3:
+            raise TofuError(
+                'Error: Get "https://compute.googleapis.com/x": http2: client connection lost'
+            )
+
+    monkeypatch.setattr(pipeline, "destroy", flaky)
+
+    job = client.post("/api/transfer/destroy", headers=H, json={"addresses": ["a.b"]})
+
+    assert _wait_job(client, job.json()["id"])["status"] == "succeeded"
+    assert calls["n"] == 3
+
+
+def test_destroy_gives_up_after_three_lost_connections(world, tofu, monkeypatch):
+    from easymigrate.web import transfer
+
+    monkeypatch.setattr(transfer, "_RETRY_PAUSE_S", 0)
+    client, _, _, _, project = world
+    _connect(client)
+    monkeypatch.setattr(pipeline, "ensure_password_placeholders", lambda proj: False)
+    calls = {"n": 0}
+
+    def always(proj, **kwargs):
+        calls["n"] += 1
+        raise TofuError("Error: http2: client connection lost")
+
+    monkeypatch.setattr(pipeline, "destroy", always)
+
+    job = client.post("/api/transfer/destroy", headers=H, json={"addresses": ["a.b"]})
+
+    record = _wait_job(client, job.json()["id"])
+    assert record["status"] == "failed" and calls["n"] == 3
+    assert record["error"].endswith("Then press Delete again.")
+
+
+def test_destroy_does_not_retry_other_errors(world, tofu, monkeypatch):
+    from easymigrate.web import transfer
+
+    monkeypatch.setattr(transfer, "_RETRY_PAUSE_S", 0)
+    client, _, _, _, project = world
+    _connect(client)
+    monkeypatch.setattr(pipeline, "ensure_password_placeholders", lambda proj: False)
+    calls = {"n": 0}
+
+    def denied(proj, **kwargs):
+        calls["n"] += 1
+        raise TofuError("Error: 403 permission denied")
+
+    monkeypatch.setattr(pipeline, "destroy", denied)
+
+    job = client.post("/api/transfer/destroy", headers=H, json={"addresses": ["a.b"]})
+
+    assert _wait_job(client, job.json()["id"])["status"] == "failed"
+    assert calls["n"] == 1

@@ -11,6 +11,7 @@ inside `register`.
 import json
 import logging
 import re
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -134,6 +135,9 @@ _ORPHAN_HINT = (
     "no record of. Delete that one resource in the Google Cloud console."
 )
 _ORPHAN_MARKERS = ("resourceInUseByAnotherResource", "alreadyExists", "already exists")
+_TRANSIENT = ("client connection lost", "connection reset by peer", "unexpected EOF")
+_RETRY_PAUSE_S = 3.0
+_DESTROY_ATTEMPTS = 3
 _CLI_ADVICE = re.compile(r"^.*`easymigrate [a-z ]+`.*$\n?", re.MULTILINE)
 
 
@@ -147,6 +151,23 @@ def _in_plain_words(exc: EasyMigrateError, next_step: str) -> EasyMigrateError:
     else:
         text += f"\n\n{next_step}"
     return EasyMigrateError(text)
+
+
+def _retry_lost_connection(run: Callable[[], Any], say: Callable[[str], None]) -> Any:
+    """Run a destroy again when the connection to Google Cloud drops. Safe because destroying
+    what is already gone is a no-op; applying is not retried this way (a create whose answer
+    was lost already exists, and needs the visitor's attention)."""
+    for attempt in range(1, _DESTROY_ATTEMPTS + 1):
+        try:
+            return run()
+        except Declined:
+            raise
+        except EasyMigrateError as exc:
+            if attempt == _DESTROY_ATTEMPTS or not any(m in str(exc) for m in _TRANSIENT):
+                raise
+            retries = _DESTROY_ATTEMPTS - 1
+            say(f"Lost the connection to Google Cloud; trying again ({attempt}/{retries})")
+            time.sleep(_RETRY_PAUSE_S)
 
 
 def _with_unlock(project: Project, tofu: Any, run: Callable[[], Any]) -> Any:
@@ -434,18 +455,21 @@ def register(app: FastAPI, ctx: Context) -> None:
 
             pipeline.ensure_password_placeholders(project)
             try:
-                _with_unlock(
-                    project,
-                    tofu,
-                    lambda: pipeline.destroy(
+                _retry_lost_connection(
+                    lambda: _with_unlock(
                         project,
-                        confirm=confirm,
-                        stream=stream,
-                        remove_protection=body.remove_protection,
-                        delete_state_bucket=body.delete_state_bucket,
-                        tofu=tofu,
-                        gcp=session.target,
+                        tofu,
+                        lambda: pipeline.destroy(
+                            project,
+                            confirm=confirm,
+                            stream=stream,
+                            remove_protection=body.remove_protection,
+                            delete_state_bucket=body.delete_state_bucket,
+                            tofu=tofu,
+                            gcp=session.target,
+                        ),
                     ),
+                    stream,
                 )
             except Declined:
                 raise
