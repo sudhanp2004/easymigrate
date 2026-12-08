@@ -18,8 +18,8 @@ export function Landing() {
         <h1>See exactly how your AWS setup moves to Google Cloud</h1>
         <p className="h-hero-text">
           EasyMigrate reads your AWS infrastructure, shows every difference between the two clouds
-          with a safe choice already made for each, and gives you ready-to-run Terraform for Google
-          Cloud. Free, read-only, nothing to install.
+          with a safe choice already made for each, then either hands you ready-to-run Terraform or
+          builds it in your Google Cloud project for you. Free, read-only on AWS, nothing to install.
         </p>
         <div className="h-hero-actions">
           <Link to="/app" className="h-button">
@@ -46,8 +46,11 @@ export function Landing() {
           </div>
           <div className="h-tile">
             <span className="h-num">3</span>
-            <h3>Download</h3>
-            <p>Terraform for Google Cloud plus a full report. Apply it yourself, whenever you're ready.</p>
+            <h3>Download, or move it</h3>
+            <p>
+              Just checking? Download the report and Terraform. Ready? Let EasyMigrate create it in your
+              Google Cloud project, and undo it with one button.
+            </p>
           </div>
         </div>
       </section>
@@ -84,7 +87,9 @@ export function Landing() {
             visit, or the moment you click “Delete my data”.
           </li>
           <li>
-            <strong>Nothing created for you.</strong> You get the code; you decide when to apply it.
+            <strong>You decide.</strong> Downloading creates nothing. Moving it creates resources only in your
+            own Google Cloud project, after you review the plan and approve, and you can delete them all
+            again.
           </li>
         </ul>
         <Link to="/app" className="h-button">

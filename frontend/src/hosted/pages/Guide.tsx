@@ -15,7 +15,7 @@ export function Guide() {
           <a href="#connect">2. Connect AWS</a>
           <a href="#scan">3. Scan</a>
           <a href="#decisions">4. Differences and decisions</a>
-          <a href="#download">5. Download and apply</a>
+          <a href="#download">5. Download, or move it for you</a>
           <a href="#faq">6. Questions</a>
         </nav>
 
@@ -30,7 +30,10 @@ export function Guide() {
         <ul>
           <li>It <strong>reads</strong> AWS. It never changes, creates or deletes anything there.</li>
           <li>It copies <strong>configuration</strong>, not data: no database rows, disk contents or files.</li>
-          <li>It doesn't create anything in Google Cloud. You run the downloaded code yourself.</li>
+          <li>
+            It creates nothing in Google Cloud unless you choose <strong>Move it for me</strong> at the end.
+            Otherwise you run the downloaded code yourself.
+          </li>
         </ul>
 
         <h2 id="connect">2. Connect your AWS account</h2>
@@ -93,7 +96,7 @@ export function Guide() {
           confirm you've read them. You can't download until every manual one is ticked.
         </p>
 
-        <h2 id="download">5. Download and apply</h2>
+        <h2 id="download">5. Download, or move it for you</h2>
         <p>
           Optionally enter your Google Cloud project ID (you can also fill it in later) and check
           the region, then download the zip. Inside:
@@ -134,11 +137,21 @@ tofu apply    # creates it after you type "yes"`}</pre>
         </p>
         <h3>Can EasyMigrate create the Google Cloud resources for me?</h3>
         <p>
-          Not on this website yet. The{' '}
+          Yes. At the end choose <strong>Move it for me</strong>. You give EasyMigrate access to one Google
+          Cloud project (a few commands, shown on screen), review a plan listing exactly what will be
+          created, tick that you accept the cost, and press Create. A <strong>Delete</strong> button
+          removes everything it created. The{' '}
           <a href="https://github.com/sudhanp2004/easymigrate" target="_blank" rel="noopener noreferrer">
             command-line version
           </a>{' '}
-          can plan, apply and undo for you.
+          does the same from your own computer.
+        </p>
+        <h3>Is it safe to give it access to my Google Cloud project?</h3>
+        <p>
+          Access goes to a private account made for your session only: no keys or passwords are shared,
+          and it can be used only from your session. You grant it a short list of roles on one project
+          and can remove them whenever you like; deleting your data here deletes the account. It can only
+          touch the project you named.
         </p>
         <h3>What's not covered?</h3>
         <p>

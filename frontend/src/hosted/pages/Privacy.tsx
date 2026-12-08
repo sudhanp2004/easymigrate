@@ -16,11 +16,26 @@ export function Privacy() {
           </li>
           <li>Your AWS account number, the region, and the name (ARN) of the role you created.</li>
           <li>A random secret code for the role (the external ID) and a session cookie.</li>
+          <li>
+            If you choose to move things: your Google Cloud project ID, region, and the name of the
+            access account made for your session. Database passwords you enter are kept (encrypted) only
+            until the resources are created, then deleted.
+          </li>
         </ul>
         <p>
           We never receive or store AWS passwords or access keys. The role gives EasyMigrate
           temporary, read-only credentials for each scan; they are used in memory and never saved.
           We never read your data: no database contents, disk contents or bucket files.
+        </p>
+
+        <h2>If you let EasyMigrate create things in Google Cloud</h2>
+        <p>
+          EasyMigrate gets a one-hour access token for the private account made for your session, and
+          only for the project you granted. It creates a small storage bucket in that project to keep a
+          record of what it built, which is how the Delete button knows what to remove. That bucket and
+          everything created stay in <em>your</em> Google Cloud project, under your billing; deleting your
+          data here does not delete them (use the Delete button first). Deleting your data removes the
+          access account.
         </p>
 
         <h2>How it's protected</h2>
