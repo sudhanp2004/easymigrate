@@ -35,6 +35,15 @@ GCP_REGION = re.compile(r"^[a-z]+-[a-z]+\d{1,2}$")
 PREVIEW_FILE = "destroy_preview.json"
 PLANS_PER_DAY = 10
 APPLIES_PER_DAY = 10
+INSPECTS_PER_DAY = 30
+DESTROYS_PER_DAY = 30
+CONNECTS_PER_DAY = 20
+TESTS_PER_DAY = 100
+# Across the whole server: one visitor must not keep the single heavy slot busy by
+# cycling jobs, and nobody can start unbounded cloud work on our host.
+HEAVY_JOBS_PER_HOUR = 120
+# Below the heavy slot's 90-minute lifetime, so two jobs never overlap on one instance.
+TOFU_TIMEOUT_S = 75 * 60
 _PLAN_TEXT_LIMIT = 20000
 _OFF = "Transfer to Google Cloud is not switched on for this server yet."
 
@@ -92,6 +101,17 @@ def _services_needed(project: Project) -> set[str] | None:
         return None
 
 
+_PLAN_LINE = re.compile(
+    r"^\s*# (\S+) (?:will be|must be) (created|updated in-place|destroyed|replaced)", re.MULTILINE
+)
+
+
+def _plan_resources(text: str) -> list[dict[str, str]]:
+    """Every resource the plan touches, with what happens to it (the summary's own list leaves
+    out plain creates)."""
+    return [{"address": a, "action": act} for a, act in _PLAN_LINE.findall(text)]
+
+
 def _plan_view(project: Project) -> dict | None:
     if not (
         project.plan_summary_path.exists()
@@ -101,14 +121,16 @@ def _plan_view(project: Project) -> dict | None:
         return None
     summary = pipeline.load_plan_summary(project)
     target = project.load_config().target
-    text = ""
+    full = ""
     if summary.plan_text_path.exists():
-        text = summary.plan_text_path.read_text(encoding="utf-8")[-_PLAN_TEXT_LIMIT:]
+        full = summary.plan_text_path.read_text(encoding="utf-8")
+    text = full[-_PLAN_TEXT_LIMIT:]
     return {
         "add": summary.add,
         "change": summary.change,
         "destroy": summary.destroy,
         "changed_or_destroyed": summary.changed_or_destroyed,
+        "resources": _plan_resources(full),
         "findings": [f.model_dump(mode="json") for f in summary.findings],
         "fingerprint": plan_fingerprint(project),
         "gcp_project": target.project if target else None,
@@ -123,6 +145,16 @@ def _applied(store: JobStore) -> bool:
         return False
     destroyed = store.last_succeeded("destroy")
     return destroyed is None or applied > destroyed
+
+
+def has_resources(store: JobStore) -> bool:
+    """True when something may exist in the visitor's project: an apply was attempted (it can
+    fail halfway, leaving resources) and no destroy has succeeded since."""
+    attempt = store.last_attempt("apply")
+    if attempt is None:
+        return False
+    destroyed = store.last_succeeded("destroy")
+    return destroyed is None or attempt > destroyed
 
 
 def _preview(project: Project) -> dict | None:
@@ -220,6 +252,7 @@ def register(app: FastAPI, ctx: Context) -> None:
             "gcp_region": rec.gcp_region,
             "plan": _plan_view(project),
             "applied": _applied(store),
+            "has_resources": has_resources(store),
             "preview": _preview(project),
             "database_variables": _password_ids(project),
         }
@@ -245,6 +278,11 @@ def register(app: FastAPI, ctx: Context) -> None:
         gcp_project = need_connected(rec)
         if store.active() is not None:
             raise HTTPException(status_code=409, detail="A job is already running.")
+        if not manager.store.hit("heavy:site", 3600, HEAVY_JOBS_PER_HOUR):
+            raise HTTPException(
+                status_code=503,
+                detail="EasyMigrate is very busy right now. Try again in a little while.",
+            )
         if not heavy.acquire(rec.id):
             raise HTTPException(
                 status_code=503,
@@ -257,6 +295,7 @@ def register(app: FastAPI, ctx: Context) -> None:
                 registry.ensure_tofu(),
                 project.terraform_dir,
                 session.tofu_env(_plugin_dir(manager)),
+                timeout_s=TOFU_TIMEOUT_S,
             )
             work(stream, session, tofu)
 
@@ -273,6 +312,9 @@ def register(app: FastAPI, ctx: Context) -> None:
         except JobAlreadyRunning:
             heavy.release(rec.id)
             raise HTTPException(status_code=409, detail="A job is already running.") from None
+        except BaseException:
+            heavy.release(rec.id)
+            raise
 
     @app.get("/api/transfer")
     def get_transfer(rec: Ws, project: Proj, store: Jobs) -> dict:
@@ -281,6 +323,12 @@ def register(app: FastAPI, ctx: Context) -> None:
     @app.post("/api/transfer/connect")
     def connect(body: ConnectRequest, rec: Ws, project: Proj, store: Jobs) -> dict:
         need_operator()
+        if store.active() is not None:
+            raise HTTPException(status_code=409, detail="A job is running. Wait for it to finish.")
+        if project.load_config().source is None:
+            raise HTTPException(status_code=400, detail="Scan your AWS account first.")
+        if not manager.store.hit(f"gcp-connect:{rec.id}", 86400, CONNECTS_PER_DAY):
+            raise HTTPException(status_code=429, detail="Too many attempts today. Try tomorrow.")
         gcp_project = body.gcp_project.strip()
         if not GCP_PROJECT.match(gcp_project):
             raise HTTPException(
@@ -290,7 +338,7 @@ def register(app: FastAPI, ctx: Context) -> None:
                     "or hyphens, starting with a letter. It is the ID, not the display name."
                 ),
             )
-        if _applied(store) and rec.gcp_project and gcp_project != rec.gcp_project:
+        if has_resources(store) and rec.gcp_project and gcp_project != rec.gcp_project:
             raise HTTPException(
                 status_code=409,
                 detail="Destroy what was created in the old project before changing it.",
@@ -307,6 +355,8 @@ def register(app: FastAPI, ctx: Context) -> None:
     def test_access(rec: Ws, project: Proj) -> dict:
         need_operator()
         gcp_project = need_connected(rec)
+        if not manager.store.hit(f"gcp-test:{rec.id}", 86400, TESTS_PER_DAY):
+            raise HTTPException(status_code=429, detail="Too many checks today. Try tomorrow.")
         try:
             session = operator.session(rec.id, gcp_project)
             missing = session.missing_roles(_services_needed(project) or set())
@@ -317,7 +367,9 @@ def register(app: FastAPI, ctx: Context) -> None:
     @app.post("/api/transfer/disconnect")
     def disconnect(rec: Ws, project: Proj, store: Jobs) -> dict:
         need_operator()
-        if _applied(store):
+        if store.active() is not None:
+            raise HTTPException(status_code=409, detail="A job is running. Wait for it to finish.")
+        if has_resources(store):
             raise HTTPException(
                 status_code=409,
                 detail=(
@@ -376,6 +428,11 @@ def register(app: FastAPI, ctx: Context) -> None:
             raise HTTPException(
                 status_code=409, detail="The plan changed since you reviewed it. Plan again."
             )
+        planned_for = project.load_config().target
+        if planned_for is None or planned_for.project != rec.gcp_project:
+            raise HTTPException(
+                status_code=409, detail="This plan was made for another project. Plan again."
+            )
         if not manager.store.hit(f"apply:{rec.id}", 86400, APPLIES_PER_DAY):
             raise HTTPException(
                 status_code=429, detail="You've reached today's limit of applies. Try tomorrow."
@@ -394,14 +451,19 @@ def register(app: FastAPI, ctx: Context) -> None:
                 _with_unlock(project, tofu, run)
             except EasyMigrateError as exc:
                 raise _in_plain_words(exc, "Make the plan again, then create again.") from exc
-            # The passwords were only needed to apply the saved plan.
-            project.secrets_path.unlink(missing_ok=True)
+            finally:
+                # An attempt consumes the plan whatever came of it: the saved plan holds the
+                # database passwords in plain text, and after a partial apply it is stale anyway.
+                for leftover in (project.secrets_path, project.tfplan_path, project.plan_lock_path):
+                    leftover.unlink(missing_ok=True)
 
         return start(rec, project, store, "apply", work)
 
     @app.post("/api/transfer/inspect", status_code=202)
     def start_inspect(rec: Ws, project: Proj, store: Jobs) -> JobRecord:
         """Read what is in the Terraform state, for the destroy confirmation."""
+        if not manager.store.hit(f"inspect:{rec.id}", 86400, INSPECTS_PER_DAY):
+            raise HTTPException(status_code=429, detail="Too many looks today. Try tomorrow.")
 
         def work(stream, session, tofu) -> None:
             seen: dict[str, Any] = {}
@@ -443,14 +505,21 @@ def register(app: FastAPI, ctx: Context) -> None:
         approved = sorted(body.addresses)
         if not approved:
             raise HTTPException(status_code=400, detail="Nothing was selected to destroy.")
+        if not manager.store.hit(f"destroy:{rec.id}", 86400, DESTROYS_PER_DAY):
+            raise HTTPException(status_code=429, detail="Too many attempts today. Try tomorrow.")
 
         def work(stream, session, tofu) -> None:
+            confirmed = {"yes": False}
+
             def confirm(summary: Any) -> bool:
-                if sorted(summary.addresses) != approved:
+                # Everything still in the state must be on the list the visitor saw. Fewer is
+                # fine: a retry after a lost connection finds some already gone.
+                if not set(summary.addresses) <= set(approved):
                     raise EasyMigrateError(
                         "What exists in Google Cloud changed since you looked. "
                         "Check again before destroying."
                     )
+                confirmed["yes"] = True
                 return True
 
             pipeline.ensure_password_placeholders(project)
@@ -464,7 +533,6 @@ def register(app: FastAPI, ctx: Context) -> None:
                             confirm=confirm,
                             stream=stream,
                             remove_protection=body.remove_protection,
-                            delete_state_bucket=body.delete_state_bucket,
                             tofu=tofu,
                             gcp=session.target,
                         ),
@@ -475,6 +543,12 @@ def register(app: FastAPI, ctx: Context) -> None:
                 raise
             except EasyMigrateError as exc:
                 raise _in_plain_words(exc, "Then press Delete again.") from exc
+            if body.delete_state_bucket and confirmed["yes"]:
+                # Only after resources were really confirmed and destroyed: an empty state
+                # with a non-empty approved list must never delete the bucket unasked.
+                gcp_project = rec.gcp_project or ""
+                stream("Deleting the state bucket")
+                session.target.delete_bucket(gcp_project, pipeline.state_bucket_name(gcp_project))
             project.secrets_path.unlink(missing_ok=True)
             (project.dir / PREVIEW_FILE).unlink(missing_ok=True)
 

@@ -195,13 +195,16 @@ def ensure_tofu(cache_dir: Path | None = None) -> Path:
 
 
 def new_tofu(
-    binary: Path, workdir: Path, extra_env: dict[str, str] | None = None
+    binary: Path,
+    workdir: Path,
+    extra_env: dict[str, str] | None = None,
+    timeout_s: float | None = None,
 ) -> tofu_engine.Tofu:
     """`extra_env`, when given, is the tofu subprocess's whole environment (nothing else is
     inherited); the CLI passes none and keeps the user's own."""
     if extra_env is None:
         return tofu_engine.Tofu(binary, workdir)
-    return tofu_engine.Tofu(binary, workdir, env=extra_env)
+    return tofu_engine.Tofu(binary, workdir, env=extra_env, timeout_s=timeout_s)
 
 
 def stale_lock_id(error: str) -> str | None:

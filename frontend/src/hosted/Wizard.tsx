@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { ApiError } from '../api/client'
 import { Brand } from '../app/Brand'
 import {
   HOSTED_STEPS,
@@ -27,7 +28,18 @@ function Shell({ project, children }: { project?: HostedProject; children: React
     if (!project) return
     if (!window.confirm('Delete everything EasyMigrate holds for this session? This cannot be undone.'))
       return
-    await project.remove()
+    try {
+      await project.remove()
+    } catch (err) {
+      // 409: resources may still exist in the visitor's Google Cloud project.
+      const detail = err instanceof ApiError ? err.detail : 'Could not delete your data.'
+      if (!(err instanceof ApiError && err.status === 409)) {
+        window.alert(detail)
+        return
+      }
+      if (!window.confirm(`${detail}\n\nDelete your data here anyway?`)) return
+      await project.remove(true)
+    }
     navigate('/')
   }
 

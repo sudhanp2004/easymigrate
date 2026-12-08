@@ -22,6 +22,7 @@ const base: TransferState = {
   gcp_region: null,
   plan: null,
   applied: false,
+  has_resources: false,
   preview: null,
   database_variables: [],
 }
@@ -37,7 +38,8 @@ const plan = {
   add: 4,
   change: 0,
   destroy: 0,
-  changed_or_destroyed: ['google_compute_network.main'],
+  changed_or_destroyed: [],
+  resources: [{ address: 'google_compute_network.main', action: 'created' }],
   findings: [],
   fingerprint: 'fp-1',
   gcp_project: 'my-proj-1',
@@ -203,9 +205,31 @@ describe('Transfer', () => {
   })
 
   it('does not offer to disconnect while resources exist', async () => {
-    mockApi({ ...base, gcp: connectedGcp, applied: true })
+    mockApi({ ...base, gcp: connectedGcp, applied: true, has_resources: true })
     renderTransfer()
     await screen.findByText(/created in google cloud/i)
     expect(screen.queryByRole('button', { name: /use a different project/i })).not.toBeInTheDocument()
+  })
+
+  it('lists what the plan creates, with what happens to each', async () => {
+    mockApi({ ...base, gcp: connectedGcp, plan })
+    renderTransfer()
+    expect(await screen.findByText('google_compute_network.main')).toBeInTheDocument()
+    expect(screen.getByText(/will be created/i)).toBeInTheDocument()
+  })
+
+  it('keeps Undo, and refuses to disconnect, after an apply that did not finish', async () => {
+    const preview = {
+      gcp_project: 'my-proj-1',
+      addresses: ['google_compute_network.main'],
+      protected: [],
+      at: '2026-12-08T10:00:00+00:00',
+    }
+    mockApi({ ...base, gcp: connectedGcp, applied: false, has_resources: true, preview })
+    renderTransfer()
+    expect(await screen.findByText(/did not finish, so some resources may already exist/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /delete everything listed/i })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /use a different project/i })).not.toBeInTheDocument()
+    expect(screen.queryByText(/created in google cloud/i)).not.toBeInTheDocument()
   })
 })

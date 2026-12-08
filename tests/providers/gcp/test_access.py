@@ -178,3 +178,15 @@ def test_target_credentials_fall_back_to_the_plain_ones():
     assert GcpSession("e", "p", plain, "t").target_credentials is plain
     quota = object()
     assert GcpSession("e", "p", plain, "t", quota).target_credentials is quota
+
+
+def test_tofu_may_install_only_the_google_provider(tmp_path):
+    values = GcpSession("e", "p", object(), "t").tofu_env(tmp_path / "plugins")
+
+    config = Path(values["TF_CLI_CONFIG_FILE"]).read_text()
+
+    # the Terraform state lives in a bucket the visitor controls: a provider named there must
+    # not be installable, or it would run on our server beside the master key
+    assert 'include = ["registry.opentofu.org/hashicorp/google"]' in config
+    assert config.count("include") == 1 and "exclude" not in config
+    assert "filesystem_mirror" not in config and "network_mirror" not in config

@@ -37,8 +37,16 @@ Steps 1–4 are unchanged (Connect AWS, Scan, Review, Decisions). Step 5 **Finis
   **only that token** to the OpenTofu subprocess, with a minimal environment (PATH, HOME,
   plugin cache, `GOOGLE_OAUTH_ACCESS_TOKEN`, `GOOGLE_USER_PROJECT_OVERRIDE`,
   `GOOGLE_BILLING_PROJECT`). Server secrets (master key, AWS operator keys, database URL, data
-  key) are never in that environment, so even Terraform that misbehaves can only touch the
-  visitor's own project. The generator already escapes `${`/`%{` in every string.
+  key) are never in that environment. The generator escapes `${`/`%{` in every string.
+- **The state bucket is the visitor's, so the state is untrusted input.** `tofu init` installs
+  every provider the *state* names, so a crafted state could name a provider of the visitor's own
+  and run it on our server beside the master key (found in the security review). OpenTofu is
+  therefore started with a CLI config that lets it install `hashicorp/google` only
+  (`provider_installation { direct { include = [...] } }`); verified: Google installs, a foreign
+  provider fails to install. **Residual risk:** OpenTofu and the Google provider still run as the
+  server's own OS user, so a vulnerability in either would reach the server's environment. A
+  separate user or container for OpenTofu is the next hardening step (it needs a Docker deploy on
+  Render, not the native Python runtime).
 - Disconnect/Delete my data deletes the session service account.
 
 ## Running the apply
@@ -73,3 +81,45 @@ hit it. The honest fix is Render Starter (~$7/month); the live test records the 
    protected resources (CLI behaviour).
 5. **Finish page** separates "download" from "transfer"; nothing in "download" needs GCP.
 6. The server never deletes data: buckets with objects make destroy fail and say so.
+
+## Added after the security review (2026-12-08)
+
+- **Undo is always reachable once an apply was attempted.** `has_resources` = an apply started
+  and no destroy has succeeded since, so a half-finished apply keeps the Undo button; `connect`,
+  `disconnect` and "Delete my data" refuse (or ask, with `force`) while it holds, and all of
+  `connect`/`disconnect` refuse while a job runs.
+- **An apply attempt consumes the plan.** The saved plan holds database passwords in plain
+  text, and after a partial apply it is stale anyway, so the plan, its lock and the passwords file
+  are deleted whether the apply succeeded or failed. The apply also checks that the plan was made
+  for the project the session is connected to.
+- **Heavy-job limits:** 120 per hour across the server, 10 plans and 10 applies per workspace per
+  day, 30 inspects and 30 destroys per workspace per day; OpenTofu is killed after 75 minutes
+  (the slot lives 90) and the slot is freed if a job cannot start. Connecting needs a finished
+  scan (a session account is created per connect) and is limited to 20 a day; access checks to
+  100 a day.
+- **Force-unlock only releases a lock that looks like a lock** (id matches `[0-9A-Za-z-]{8,64}`)
+  **and is at least ten minutes old**, so a lock held by a live run on another instance is left.
+- **Destroy:** retried twice by itself on a lost connection (a destroy is safe to repeat), and it
+  accepts the resources still in the state if they are all on the list the visitor approved. The
+  state bucket is deleted only if resources were confirmed and destroyed in that job.
+- Plan resources are listed with what happens to each (creates were missing).
+
+## Known limits
+
+- A **create whose answer is lost** (`http2: client connection lost` mid-apply, seen repeatedly
+  from a home network in the live tests) leaves a resource in Google Cloud that OpenTofu has no
+  record of. A retry then fails with "already exists" and a destroy fails because the resource
+  still uses a subnet. The site says so in plain words and the visitor deletes that one resource
+  in the console. Automatic import of such resources was considered and left out for now.
+- Render's free instance has 512 MB. The largest single OpenTofu/provider process in the live
+  tests was about 175 MB for 8 resources; an apply with Cloud SQL or GKE has not been measured.
+- Not done: bucket-name squatting check (projectNumber), process isolation for OpenTofu (above).
+
+## Live test (2026-12-08)
+
+Real AWS scan (read-only role), a real Google Cloud project, per-session service account created
+by the operator, grants made with a different account the way a visitor would. Plan (+8), apply
+(60-70 s, 8 resources: VPC, 3 subnets, 3 firewall rules, route), inspect (8 resources), destroy
+(retried: the first attempt lost its connection, the second finished), state bucket and session
+account deleted, nothing left in the project. A `t4g.small` instance takes ~2m40s to create
+because it is created stopped (started, then stopped); it created fine on its own with OpenTofu.

@@ -151,6 +151,10 @@ class JobStore:
         threading.Thread(target=run, daemon=True).start()
         return record
 
+    def last_attempt(self, stage: str) -> datetime | None:
+        """When the latest job of `stage` started, whatever became of it."""
+        return max((r.started_at for r in self._all_records() if r.stage == stage), default=None)
+
     def last_succeeded(self, stage: str) -> datetime | None:
         """When the latest successful job of `stage` finished, or None."""
         times = [

@@ -12,11 +12,13 @@ import io
 import json
 import os
 import platform
+import re
 import subprocess
 import threading
 import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.request import urlopen
 
@@ -170,6 +172,9 @@ class Tofu:
     # caller as tofu prints it. `run` with capture_output replayed everything after exit, and
     # a user watched an empty log for five minutes while the process was already dead.
     popen: Callable[..., subprocess.Popen] = subprocess.Popen
+    # Streaming commands (plan, apply, destroy) are killed after this many seconds.
+    # None for the CLI; the hosted app sets it below the slot's lifetime.
+    timeout_s: float | None = None
 
     def _env(self) -> dict[str, str]:
         env = dict(os.environ) if self.env is None else dict(self.env)
@@ -200,6 +205,11 @@ class Tofu:
             text=True,
             bufsize=1,
         )
+        timer = None
+        if self.timeout_s is not None:
+            timer = threading.Timer(self.timeout_s, proc.kill)
+            timer.daemon = True
+            timer.start()
         # Drained on its own thread: a full stderr pipe would block tofu while this thread
         # waits on stdout, and neither would ever finish.
         stderr_parts: list[str] = []
@@ -212,8 +222,15 @@ class Tofu:
             stream(line)
         returncode = proc.wait()
         reader.join()
+        if timer is not None:
+            timer.cancel()
         stderr = "".join(stderr_parts)
         if returncode != 0:
+            if timer is not None and returncode < 0:
+                minutes = self.timeout_s / 60
+                raise TofuError(
+                    f"OpenTofu was stopped after {minutes:.0f} minutes without finishing"
+                )
             hint = _hint(stderr)
             raise TofuError(stderr if hint is None else f"{stderr}\n{hint}")
         return "\n".join(lines)
@@ -270,13 +287,25 @@ class Tofu:
         self._run(["force-unlock", "-force", lock_id])
 
 
-def stale_lock_id(error: str) -> str | None:
+_LOCK_ID = re.compile(r"^[0-9A-Za-z][0-9A-Za-z-]{7,63}$")
+_LOCK_CREATED = re.compile(r"^Created:\s+(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)")
+
+
+def stale_lock_id(error: str, *, min_age_s: float = 600, now: datetime | None = None) -> str | None:
     """The lock ID in OpenTofu's "Error acquiring the state lock" message, if that is what
-    `error` is."""
+    `error` is, the ID looks like an ID (it comes from a file the visitor controls and is
+    passed to a command), and the lock is old enough that no live run can still hold it."""
     if "Error acquiring the state lock" not in error:
         return None
+    lock_id = None
+    created = None
     for line in error.splitlines():
         stripped = line.strip()
         if stripped.startswith("ID:"):
-            return stripped.removeprefix("ID:").strip() or None
-    return None
+            lock_id = stripped.removeprefix("ID:").strip()
+        elif match := _LOCK_CREATED.match(stripped):
+            created = datetime.strptime(match.group(1), "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC)
+    if not lock_id or not _LOCK_ID.match(lock_id) or created is None:
+        return None
+    now = now or datetime.now(UTC)
+    return lock_id if (now - created).total_seconds() >= min_age_s else None

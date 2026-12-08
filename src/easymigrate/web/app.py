@@ -103,6 +103,7 @@ def create_web_app(
     app.state.manager = manager
     app.state.slots = slots
     app.state.heavy = heavy
+    app.state.operator = operator
 
     @app.middleware("http")
     async def guard(request: Request, call_next):

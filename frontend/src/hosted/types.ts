@@ -35,6 +35,7 @@ export interface PlanView {
   change: number
   destroy: number
   changed_or_destroyed: string[]
+  resources: { address: string; action: string }[]
   findings: { level: string; code: string; message: string; subject: string | null }[]
   fingerprint: string | null
   gcp_project: string | null
@@ -62,6 +63,7 @@ export interface TransferState {
   gcp_region: string | null
   plan: PlanView | null
   applied: boolean
+  has_resources: boolean
   preview: DestroyPreview | null
   database_variables: string[]
 }

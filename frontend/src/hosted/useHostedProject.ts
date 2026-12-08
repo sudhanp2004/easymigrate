@@ -30,7 +30,7 @@ export interface HostedProject {
   sessionEnded: boolean
   error: string | null
   restart: () => Promise<void>
-  remove: () => Promise<void>
+  remove: (force?: boolean) => Promise<void>
 }
 
 /** The visitor's workspace state. A first visit (no 401 seen in this tab yet) creates the
@@ -112,8 +112,8 @@ export function useHostedProject(wakeAfterMs = 3000): HostedProject {
     await load()
   }, [load])
 
-  const remove = useCallback(async () => {
-    await api('/api/workspace', { method: 'DELETE' })
+  const remove = useCallback(async (force = false) => {
+    await api(`/api/workspace${force ? '?force=true' : ''}`, { method: 'DELETE' })
     setStarted(false)
     setState(null)
   }, [])

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import logging
 import secrets
 import shutil
 import tarfile
@@ -25,6 +26,8 @@ from easymigrate.core.project import Project
 from easymigrate.ui.jobs import JobRecord
 from easymigrate.web.settings import WebSettings
 from easymigrate.web.store import Store, WorkspaceRecord
+
+log = logging.getLogger("easymigrate.web")
 
 RETENTION = timedelta(days=7)
 # Jobs whose death can leave a Terraform state lock behind.
@@ -152,7 +155,9 @@ class WorkspaceManager:
         try:
             self.on_delete(workspace_id)
         except Exception:  # noqa: BLE001 - clean-up must not fail the deletion itself
-            pass
+            log.warning(
+                "could not delete the Google access account of workspace %s", workspace_id[:8]
+            )
 
     def cleanup(self, now: datetime | None = None) -> int:
         now = now or datetime.now(UTC)

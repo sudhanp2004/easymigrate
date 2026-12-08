@@ -93,7 +93,10 @@ def test_new_tofu_leaves_the_environment_alone_unless_one_is_given(monkeypatch, 
     from easymigrate.core import registry
 
     registry.new_tofu(tmp_path / "tofu", tmp_path)
-    registry.new_tofu(tmp_path / "tofu", tmp_path, {"PATH": "/bin"})
+    registry.new_tofu(tmp_path / "tofu", tmp_path, {"PATH": "/bin"}, timeout_s=60)
 
     assert calls[0] == ((tmp_path / "tofu", tmp_path), {})  # the CLI keeps the user's own
-    assert calls[1] == ((tmp_path / "tofu", tmp_path), {"env": {"PATH": "/bin"}})
+    assert calls[1] == (
+        (tmp_path / "tofu", tmp_path),
+        {"env": {"PATH": "/bin"}, "timeout_s": 60},
+    )

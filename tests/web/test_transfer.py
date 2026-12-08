@@ -21,11 +21,17 @@ TOKEN_ENV = {"GOOGLE_OAUTH_ACCESS_TOKEN": "tok-1", "GOOGLE_BILLING_PROJECT": "my
 LOCK_ERROR = (
     "Error: Error acquiring the state lock\n\nLock Info:\n  ID:        1700000000000000\n"
     "  Path:      gs://b/easymigrate/default.tflock\n"
+    "  Created:   2020-01-01 00:00:00.000000000 +0000 UTC\n"
 )
 
 
 class FakeTarget:
-    pass
+    def __init__(self):
+        self.deleted_buckets: list[tuple[str, str]] = []
+
+    def delete_bucket(self, gcp_project: str, name: str) -> bool:
+        self.deleted_buckets.append((gcp_project, name))
+        return True
 
 
 class FakeSession:
@@ -83,8 +89,9 @@ def tofu(monkeypatch):
     fake.envs = []
     monkeypatch.setattr(registry, "ensure_tofu", lambda cache_dir=None: Path("/fake/tofu"))
 
-    def new_tofu(binary, workdir, extra_env=None):
+    def new_tofu(binary, workdir, extra_env=None, timeout_s=None):
         fake.envs.append(extra_env)
+        fake.timeout_s = timeout_s
         fake.workdir = workdir
         return fake
 
@@ -98,6 +105,10 @@ def world(settings):
     client, app = make_client(settings, operator=operator)
     rec, project = _ready(client, app)
     return client, app, operator, rec, project
+
+
+def _operator_of(client) -> FakeOperator:
+    return client.app.state.operator
 
 
 def _connect(client, gcp_project="my-proj-1"):
@@ -352,7 +363,11 @@ def test_destroy_only_proceeds_on_what_the_visitor_saw(world, tofu, monkeypatch)
         json={"addresses": ["c.d", "a.b"], "remove_protection": True, "delete_state_bucket": True},
     )
     assert _wait_job(client, ok.json()["id"])["status"] == "succeeded"
-    assert calls[-1]["remove_protection"] is True and calls[-1]["delete_state_bucket"] is True
+    assert calls[-1]["remove_protection"] is True
+    # the bucket goes through the session's own target, only after what was approved was destroyed
+    assert _operator_of(client).sessions[-1].target.deleted_buckets == [
+        ("my-proj-1", "my-proj-1-easymigrate-tfstate")
+    ]
 
 
 def test_destroy_needs_a_selection(world):
@@ -629,3 +644,215 @@ def test_destroy_does_not_retry_other_errors(world, tofu, monkeypatch):
 
     assert _wait_job(client, job.json()["id"])["status"] == "failed"
     assert calls["n"] == 1
+
+
+def _fake_destroy_with_summary(summary):
+    def destroy(proj, *, confirm, stream, **kwargs):
+        confirm(summary)
+
+    return destroy
+
+
+def test_the_state_bucket_stays_when_nothing_was_confirmed(world, tofu, monkeypatch):
+    client, _, operator, _, project = world
+    _connect(client)
+    monkeypatch.setattr(pipeline, "ensure_password_placeholders", lambda proj: False)
+    # the state is empty: pipeline.destroy never asks, so nothing was approved against it
+    monkeypatch.setattr(pipeline, "destroy", lambda proj, **kwargs: None)
+
+    job = client.post(
+        "/api/transfer/destroy",
+        headers=H,
+        json={"addresses": ["a.b"], "delete_state_bucket": True},
+    )
+
+    assert _wait_job(client, job.json()["id"])["status"] == "succeeded"
+    assert operator.sessions[-1].target.deleted_buckets == []
+
+
+def test_a_retry_that_finds_some_resources_already_gone_still_proceeds(world, tofu, monkeypatch):
+    client, _, _, _, project = world
+    _connect(client)
+    monkeypatch.setattr(pipeline, "ensure_password_placeholders", lambda proj: False)
+    monkeypatch.setattr(
+        pipeline,
+        "destroy",
+        _fake_destroy_with_summary(DestroySummary("my-proj-1", ["a.b"], [])),  # c.d already gone
+    )
+
+    job = client.post("/api/transfer/destroy", headers=H, json={"addresses": ["a.b", "c.d"]})
+
+    assert _wait_job(client, job.json()["id"])["status"] == "succeeded"
+
+
+def test_connecting_needs_a_scan_first(settings):
+    client, _ = make_client(settings, operator=FakeOperator())
+    start(client)
+    response = _connect(client)
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Scan your AWS account first."
+
+
+def test_connect_and_disconnect_wait_for_a_running_job(world, tofu, monkeypatch):
+    import threading
+
+    client, _, operator, _, project = world
+    _connect(client)
+    release = threading.Event()
+    monkeypatch.setattr(pipeline, "plan", lambda proj, **kwargs: release.wait(10))
+    job = client.post("/api/transfer/plan", headers=H, json={}).json()
+    try:
+        assert _connect(client, "other-proj-9").status_code == 409
+        assert client.post("/api/transfer/disconnect", headers=H).status_code == 409
+        assert operator.deleted == []
+    finally:
+        release.set()
+        _wait_job(client, job["id"])
+
+
+def test_resources_may_exist_after_a_failed_apply_so_undo_stays_and_disconnect_is_refused(
+    world, tofu, monkeypatch
+):
+    client, _, operator, _, project = world
+    _connect(client)
+    _planned(project)
+    fingerprint = client.get("/api/transfer").json()["plan"]["fingerprint"]
+    monkeypatch.setattr(pipeline, "apply", _failing("Error: http2: client connection lost"))
+    job = client.post("/api/transfer/apply", headers=H, json={"plan_fingerprint": fingerprint})
+    assert _wait_job(client, job.json()["id"])["status"] == "failed"
+
+    state = client.get("/api/transfer").json()
+
+    assert state["applied"] is False and state["has_resources"] is True
+    refused = client.post("/api/transfer/disconnect", headers=H)
+    assert refused.status_code == 409
+    assert _connect(client, "other-proj-9").status_code == 409
+    assert operator.deleted == []
+
+
+def test_an_apply_attempt_consumes_the_plan_and_the_passwords_even_when_it_fails(
+    world, tofu, monkeypatch
+):
+    client, _, _, _, project = world
+    _connect(client)
+    _planned(project)
+    project.write_secrets({"db_pw": "S3cret!pw"})
+    fingerprint = client.get("/api/transfer").json()["plan"]["fingerprint"]
+    monkeypatch.setattr(pipeline, "apply", _failing("Error: quota exceeded"))
+
+    job = client.post("/api/transfer/apply", headers=H, json={"plan_fingerprint": fingerprint})
+    _wait_job(client, job.json()["id"])
+
+    assert not project.secrets_path.exists()
+    assert not project.tfplan_path.exists() and not project.plan_lock_path.exists()
+    assert client.get("/api/transfer").json()["plan"] is None
+
+
+def test_a_plan_made_for_another_project_is_not_applied(world, tofu, monkeypatch):
+    client, _, _, rec, project = world
+    _connect(client)
+    _planned(project)
+    fingerprint = client.get("/api/transfer").json()["plan"]["fingerprint"]
+    rec = next(iter(client.app.state.manager.store._records.values()))
+    rec.gcp_project = "some-other-project"  # reconnected elsewhere after planning
+    client.app.state.manager.store.update(rec)
+    monkeypatch.setattr(pipeline, "apply", lambda proj, **kwargs: None)
+
+    response = client.post("/api/transfer/apply", headers=H, json={"plan_fingerprint": fingerprint})
+
+    assert response.status_code == 409
+    assert "another project" in response.json()["detail"]
+
+
+def test_the_plan_lists_every_resource_including_plain_creates(world):
+    client, _, _, _, project = world
+    _connect(client)
+    _planned(project)
+    project.write_text(
+        project.plan_txt_path,
+        "  # google_compute_network.main will be created\n"
+        "  # google_compute_firewall.a will be updated in-place\n"
+        "  # google_compute_instance.vm must be replaced\n"
+        "  # google_storage_bucket.b will be destroyed\n",
+    )
+    resources = client.get("/api/transfer").json()["plan"]["resources"]
+    assert resources == [
+        {"address": "google_compute_network.main", "action": "created"},
+        {"address": "google_compute_firewall.a", "action": "updated in-place"},
+        {"address": "google_compute_instance.vm", "action": "replaced"},
+        {"address": "google_storage_bucket.b", "action": "destroyed"},
+    ]
+
+
+def test_the_server_wide_heavy_cap_refuses_more_jobs(world, tofu, monkeypatch):
+    from easymigrate.web import transfer
+
+    monkeypatch.setattr(transfer, "HEAVY_JOBS_PER_HOUR", 1)
+    client, app, *_ = world
+    _connect(client)
+    monkeypatch.setattr(pipeline, "plan", lambda proj, **kwargs: None)
+    first = client.post("/api/transfer/plan", headers=H, json={})
+    assert first.status_code == 202
+    _wait_job(client, first.json()["id"])
+
+    second = client.post("/api/transfer/plan", headers=H, json={})
+
+    assert second.status_code == 503
+    assert "very busy" in second.json()["detail"]
+
+
+def test_the_heavy_slot_is_freed_when_starting_the_job_blows_up(world, tofu, monkeypatch):
+    client, app, *_ = world
+    _connect(client)
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr("easymigrate.ui.jobs.JobStore.start", boom)
+
+    response = client.post("/api/transfer/plan", headers=H, json={})
+
+    assert response.status_code == 500
+    assert app.state.heavy.active() == 0
+
+
+def test_tofu_gets_a_timeout_below_the_slot_lifetime(world, tofu, monkeypatch):
+    from easymigrate.web import routes, transfer
+
+    client, *_ = world
+    _connect(client)
+    monkeypatch.setattr(pipeline, "plan", lambda proj, **kwargs: None)
+    job = client.post("/api/transfer/plan", headers=H, json={}).json()
+    _wait_job(client, job["id"])
+    assert tofu.timeout_s == transfer.TOFU_TIMEOUT_S
+    assert transfer.TOFU_TIMEOUT_S < routes.HEAVY_SLOT_TTL.total_seconds()
+
+
+def test_deleting_the_workspace_needs_force_while_resources_may_exist(world, tofu, monkeypatch):
+    client, _, operator, rec, project = world
+    _connect(client)
+    _planned(project)
+    fingerprint = client.get("/api/transfer").json()["plan"]["fingerprint"]
+    monkeypatch.setattr(pipeline, "apply", lambda proj, **kwargs: None)
+    job = client.post("/api/transfer/apply", headers=H, json={"plan_fingerprint": fingerprint})
+    _wait_job(client, job.json()["id"])
+
+    refused = client.delete("/api/workspace", headers=H)
+    assert refused.status_code == 409 and "Undo first" in refused.json()["detail"]
+    assert operator.deleted == []
+
+    assert client.delete("/api/workspace?force=true", headers=H).status_code == 204
+    assert operator.deleted == [rec.id]
+
+
+def test_connect_checks_and_access_checks_are_rate_limited(world, monkeypatch):
+    from easymigrate.web import transfer
+
+    monkeypatch.setattr(transfer, "CONNECTS_PER_DAY", 2)
+    monkeypatch.setattr(transfer, "TESTS_PER_DAY", 1)
+    client, *_ = world
+    assert _connect(client).status_code == 200
+    assert _connect(client).status_code == 200
+    assert _connect(client).status_code == 429
+    assert client.post("/api/transfer/test", headers=H).status_code == 200
+    assert client.post("/api/transfer/test", headers=H).status_code == 429

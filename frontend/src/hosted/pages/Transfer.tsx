@@ -30,7 +30,7 @@ function CopyBlock({ text, label }: { text: string; label: string }) {
   )
 }
 
-function JobLog({ lines, status, error }: { lines: string[]; status: string | null; error: string | null }) {
+function JobLog({ lines, status }: { lines: string[]; status: string | null }) {
   return (
     <div className="h-job">
       {status === null ? (
@@ -41,7 +41,7 @@ function JobLog({ lines, status, error }: { lines: string[]; status: string | nu
       ) : status === 'succeeded' ? (
         <p className="h-ok">Finished.</p>
       ) : (
-        <p className="error">Failed: {error}</p>
+        <p className="error">It stopped with an error: see the box at the top of the page.</p>
       )}
       {lines.length > 0 && <pre className="h-log">{lines.slice(-LOG_LINES).join('\n')}</pre>}
     </div>
@@ -177,6 +177,12 @@ export function Transfer({ project }: HostedPageProps) {
         step 4.
       </p>
       {error && <p className="error">{error}</p>}
+      {status === 'failed' && jobError && (
+        <div className="h-card h-danger" role="alert">
+          <h2>That step did not finish</h2>
+          <p className="h-wrap">{jobError}</p>
+        </div>
+      )}
 
       {/* 1 --------------------------------------------------------------------------------- */}
       <div className="h-card">
@@ -225,7 +231,7 @@ export function Transfer({ project }: HostedPageProps) {
             <button type="button" className="h-button" disabled={busy || running} onClick={testAccess}>
               Check access
             </button>
-            {!t.applied && (
+            {!t.has_resources && (
               <button type="button" className="h-link-button h-spaced" onClick={disconnect}>
                 Use a different project
               </button>
@@ -299,7 +305,7 @@ export function Transfer({ project }: HostedPageProps) {
           >
             {plan ? 'Make the plan again' : 'Make the plan'}
           </button>
-          {showLog && jobStage === 'plan' && <JobLog lines={lines} status={status} error={jobError} />}
+          {showLog && jobStage === 'plan' && <JobLog lines={lines} status={status} />}
         </div>
       )}
 
@@ -318,9 +324,9 @@ export function Transfer({ project }: HostedPageProps) {
           <details className="h-details" open>
             <summary>Resources</summary>
             <ul className="h-findings">
-              {plan.changed_or_destroyed.map((address) => (
+              {plan.resources.map(({ address, action }) => (
                 <li key={address}>
-                  <code>{address}</code>
+                  <code>{address}</code> <span className="h-subject">will be {action}</span>
                 </li>
               ))}
             </ul>
@@ -356,7 +362,7 @@ export function Transfer({ project }: HostedPageProps) {
           >
             Create in Google Cloud
           </button>
-          {showLog && jobStage === 'apply' && <JobLog lines={lines} status={status} error={jobError} />}
+          {showLog && jobStage === 'apply' && <JobLog lines={lines} status={status} />}
           <p className="h-hint">
             If this is interrupted (the server restarts, or a step fails), make the plan again and create
             again; it picks up where it stopped. If it says something already exists, delete that one
@@ -366,8 +372,9 @@ export function Transfer({ project }: HostedPageProps) {
       )}
 
       {/* 4 --------------------------------------------------------------------------------- */}
-      {t.applied && (
+      {(t.applied || t.has_resources) && (
         <>
+          {t.applied && (
           <div className="h-card h-success">
             <h2>
               <span className="h-num">✓</span> Created in Google Cloud
@@ -387,6 +394,16 @@ export function Transfer({ project }: HostedPageProps) {
               <Link to="/app/report">Read the report</Link> for everything that needs attention next.
             </p>
           </div>
+          )}
+          {!t.applied && (
+            <div className="h-card">
+              <p>
+                The last attempt to create things did not finish, so some resources may already exist in{' '}
+                <strong>{t.gcp?.project}</strong>. You can make the plan again above, or undo what was
+                created below.
+              </p>
+            </div>
+          )}
 
           <div className="h-card h-danger">
             <h2>
@@ -405,7 +422,7 @@ export function Transfer({ project }: HostedPageProps) {
             >
               {preview ? 'Look again' : 'Show what exists'}
             </button>
-            {showLog && jobStage === 'inspect' && <JobLog lines={lines} status={status} error={jobError} />}
+            {showLog && jobStage === 'inspect' && <JobLog lines={lines} status={status} />}
 
             {preview && preview.addresses.length === 0 && <p>Nothing is left to delete.</p>}
             {preview && preview.addresses.length > 0 && (
@@ -468,7 +485,7 @@ export function Transfer({ project }: HostedPageProps) {
                 </button>
               </>
             )}
-            {showLog && jobStage === 'destroy' && <JobLog lines={lines} status={status} error={jobError} />}
+            {showLog && jobStage === 'destroy' && <JobLog lines={lines} status={status} />}
           </div>
         </>
       )}

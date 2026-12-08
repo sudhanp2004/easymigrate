@@ -172,6 +172,8 @@ def register(
                 store = job_stores[rec.id] = JobStore(current)
             return store
 
+    Jobs = Annotated[JobStore, Depends(jobs)]
+
     deps = RouteDeps(project=project, jobs=jobs, reads=[], mutating=[])
     review_routes.register(app, deps)
     job_routes.register(app, deps)
@@ -214,7 +216,16 @@ def register(
         return {"ws8": rec.ws8}
 
     @app.delete("/api/workspace", status_code=204)
-    def delete_workspace(rec: Ws) -> Response:
+    def delete_workspace(rec: Ws, store: Jobs, force: bool = False) -> Response:
+        if transfer.has_resources(store) and not force:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "EasyMigrate may have created resources in your Google Cloud project. Delete "
+                    "them with Undo first: once your data is gone here, EasyMigrate can no longer "
+                    "remove them for you."
+                ),
+            )
         manager.delete(rec)
         forget_jobs(rec.id)
         response = Response(status_code=204)

@@ -41,6 +41,17 @@ _ROLE_CHECKS: dict[str, tuple[str, str | None]] = {
 BASE_SERVICES = ("compute.googleapis.com", "storage.googleapis.com")
 _PASSED_THROUGH = ("SSL_CERT_FILE", "SSL_CERT_DIR", "LANG", "TMPDIR")
 
+# The Terraform state lives in a bucket the visitor controls, and `tofu init` installs every
+# provider the state names, not only those in our configuration. Without this file a visitor
+# could name their own provider and have it run on our server beside the master key. With it,
+# init refuses everything except HashiCorp's Google provider.
+CLI_CONFIG = """provider_installation {
+  direct {
+    include = ["registry.opentofu.org/hashicorp/google"]
+  }
+}
+"""
+
 
 class GcpAccessError(Exception):
     """A problem the visitor can act on; the message is shown as is."""
@@ -92,7 +103,11 @@ class GcpSession:
     def tofu_env(self, plugin_dir: Path) -> dict[str, str]:
         """The only environment OpenTofu gets: no server secret is ever in it, so even
         Terraform that misbehaves can reach nothing but this visitor's project."""
+        plugin_dir.mkdir(parents=True, exist_ok=True)
+        cli_config = plugin_dir.parent / "tofu.tfrc"
+        cli_config.write_text(CLI_CONFIG, encoding="utf-8")
         values = {
+            "TF_CLI_CONFIG_FILE": str(cli_config),
             "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
             "HOME": os.environ.get("HOME", "/tmp"),
             "TF_PLUGIN_CACHE_DIR": str(plugin_dir),
