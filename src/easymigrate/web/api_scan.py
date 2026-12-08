@@ -5,10 +5,11 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 
 from easymigrate.core import pipeline
 from easymigrate.ui.jobs import JobAlreadyRunning, JobRecord
+from easymigrate.web import audit
 from easymigrate.web.deps import Ctx, Jobs, Proj, Ws
 
 router = APIRouter()
@@ -18,7 +19,7 @@ SCANS_PER_DAY = 10
 
 
 @router.post("/api/scan", status_code=202)
-def start_scan(rec: Ws, current: Proj, store: Jobs, ctx: Ctx) -> JobRecord:
+def start_scan(request: Request, rec: Ws, current: Proj, store: Jobs, ctx: Ctx) -> JobRecord:
     if not rec.role_arn or not rec.region:
         raise HTTPException(status_code=400, detail="Connect AWS first.")
     if store.active() is not None:
@@ -55,7 +56,9 @@ def start_scan(rec: Ws, current: Proj, store: Jobs, ctx: Ctx) -> JobRecord:
             store.mark_failed(record.id, str(exc))
 
     try:
-        return store.start("scan", work, on_finish=finished)
+        job = store.start("scan", work, on_finish=finished)
     except JobAlreadyRunning:
         ctx.slots.release(rec.id)
         raise HTTPException(status_code=409, detail="A scan is already running.") from None
+    audit.record(ctx, request, "scan.start", rec=rec, region=region, job=job.id)
+    return job

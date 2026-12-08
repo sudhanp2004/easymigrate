@@ -9,18 +9,20 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from easymigrate.core.regions import REGION_MAP
 from easymigrate.ir.base import StrictModel
 from easymigrate.ui.state import ProjectState, project_state
-from easymigrate.web import transfer
+from easymigrate.web import audit, transfer
+from easymigrate.web.accounts import ACTIVE_COOKIE, set_active_cookie
 from easymigrate.web.deps import (
     COOKIE,
     Ctx,
     Jobs,
+    OptUser,
     Proj,
     Ws,
     clear_workspace_cookie,
     client_ip,
     set_workspace_cookie,
 )
-from easymigrate.web.workspaces import RETENTION
+from easymigrate.web.workspaces import ACCOUNT_RETENTION, RETENTION
 
 router = APIRouter()
 
@@ -46,7 +48,7 @@ def health() -> dict:
 
 
 @router.post("/api/workspaces", status_code=201)
-def create_workspace(request: Request, response: Response, ctx: Ctx) -> dict:
+def create_workspace(request: Request, response: Response, ctx: Ctx, user: OptUser) -> dict:
     if not ctx.store.hit(f"ws-create:{client_ip(request)}", 3600, 10):
         raise HTTPException(
             status_code=429,
@@ -57,13 +59,18 @@ def create_workspace(request: Request, response: Response, ctx: Ctx) -> dict:
             status_code=429,
             detail="EasyMigrate is very busy right now. Please try again in a little while.",
         )
-    rec, secret = ctx.manager.create()
+    rec, secret = ctx.manager.create(user_id=user.id if user else None)
     set_workspace_cookie(response, secret, ctx.settings)
+    if user is not None:  # the new migration becomes the one they are working on
+        set_active_cookie(response, rec.id, ctx.settings)
+    audit.record(ctx, request, "workspace.create", user=user, rec=rec)
     return {"ws8": rec.ws8}
 
 
 @router.delete("/api/workspace", status_code=204)
-def delete_workspace(rec: Ws, store: Jobs, ctx: Ctx, force: bool = False) -> Response:
+def delete_workspace(
+    request: Request, rec: Ws, store: Jobs, ctx: Ctx, force: bool = False
+) -> Response:
     if transfer.has_resources(store) and not force:
         raise HTTPException(
             status_code=409,
@@ -73,17 +80,24 @@ def delete_workspace(rec: Ws, store: Jobs, ctx: Ctx, force: bool = False) -> Res
                 "remove them for you."
             ),
         )
+    audit.record(ctx, request, "workspace.delete", rec=rec)
     ctx.manager.delete(rec)
     ctx.forget_jobs(rec.id)
     response = Response(status_code=204)
     clear_workspace_cookie(response, ctx.settings)
+    if request.cookies.get(ACTIVE_COOKIE) == rec.id:
+        response.delete_cookie(ACTIVE_COOKIE, path="/")
     return response
 
 
 @router.get("/api/project")
 def get_project(request: Request, response: Response, rec: Ws, current: Proj, ctx: Ctx) -> WebState:
     base = project_state(current)
-    set_workspace_cookie(response, request.cookies[COOKIE], ctx.settings)  # rolling 7 days
+    # Keep the cookies rolling: whichever of them this visitor actually has.
+    if COOKIE in request.cookies:
+        set_workspace_cookie(response, request.cookies[COOKIE], ctx.settings)
+    if rec.user_id and ACTIVE_COOKIE in request.cookies:
+        set_active_cookie(response, request.cookies[ACTIVE_COOKIE], ctx.settings)
     aws = (
         AwsInfo(region=rec.region, role_arn=rec.role_arn, account_id=rec.account_id)
         if rec.role_arn
@@ -99,5 +113,5 @@ def get_project(request: Request, response: Response, rec: Ws, current: Proj, ct
         active_job=base.active_job,
         aws=aws,
         suggested_gcp_region=REGION_MAP.get(region) if region else None,
-        expires_at=rec.last_active_at + RETENTION,
+        expires_at=rec.last_active_at + (ACCOUNT_RETENTION if rec.user_id else RETENTION),
     )

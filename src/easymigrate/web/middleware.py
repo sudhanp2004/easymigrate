@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import logging
+import secrets
+import time
 from collections.abc import Awaitable, Callable
 
 from fastapi import FastAPI, Request, Response
@@ -49,8 +52,40 @@ async def guard(request: Request, call_next: Callable[[Request], Awaitable[Respo
     return response
 
 
+log = logging.getLogger("easymigrate.web")
+
+
+async def request_context(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    """Give every request an id (also returned to the caller, so a visitor can quote it) and log
+    one line per request. Query strings are never logged: OAuth codes travel there."""
+    request.state.request_id = secrets.token_hex(6)
+    request.state.user_id = None
+    request.state.workspace_id = None
+    started = time.perf_counter()
+    response = await call_next(request)
+    response.headers["X-Request-Id"] = request.state.request_id
+    workspace_id = request.state.workspace_id
+    log.info(
+        "request",
+        extra={
+            "event": "request",
+            "request_id": request.state.request_id,
+            "actor": request.state.user_id or "anonymous",
+            "workspace": workspace_id[:8] if workspace_id else None,
+            "method": request.method,
+            "path": request.url.path,
+            "status": response.status_code,
+            "ms": round((time.perf_counter() - started) * 1000),
+        },
+    )
+    return response
+
+
 def install(app: FastAPI, settings: WebSettings) -> None:
     app.middleware("http")(guard)
+    app.middleware("http")(request_context)
     origins = [settings.origin]
     if settings.dev:
         origins.append("http://localhost:5173")

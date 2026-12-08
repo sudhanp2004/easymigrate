@@ -8,7 +8,7 @@ from typing import Any
 from fastapi import FastAPI
 
 from easymigrate.core import registry
-from easymigrate.web import background, errors, middleware, routes
+from easymigrate.web import background, errors, logging_setup, middleware, routes
 from easymigrate.web.context import HEAVY_SLOT_TTL, AppContext, ScanSlots
 from easymigrate.web.settings import WebSettings
 from easymigrate.web.store import MemoryStore, PostgresStore, Store
@@ -49,6 +49,7 @@ def create_web_app(
     operator: Any = None,
 ) -> FastAPI:
     settings = settings or WebSettings.from_env()
+    logging_setup.configure()
     ctx = build_context(settings, store, source, operator)
     app = FastAPI(
         title="EasyMigrate",

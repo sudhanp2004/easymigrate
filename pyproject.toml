@@ -36,6 +36,7 @@ web = [
     "sse-starlette>=2.1",
     "psycopg[binary]>=3.2",
     "cryptography>=43",
+    "httpx>=0.27",
 ]
 
 [project.scripts]

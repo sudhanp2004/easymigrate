@@ -13,7 +13,7 @@ from easymigrate.core.errors import Declined
 from easymigrate.core.pipeline import DestroySummary
 from easymigrate.core.project import TargetConfig
 from easymigrate.engine.tofu import TofuError
-from tests.web.helpers import H, make_client, start
+from tests.web.helpers import H, make_client, sign_in, start
 from tests.web.test_download import _ready
 from tests.web.test_routes import _wait_job
 
@@ -104,6 +104,7 @@ def world(settings):
     operator = FakeOperator()
     client, app = make_client(settings, operator=operator)
     rec, project = _ready(client, app)
+    sign_in(client, app)
     return client, app, operator, rec, project
 
 
@@ -116,8 +117,9 @@ def _connect(client, gcp_project="my-proj-1"):
 
 
 def test_transfer_is_off_without_an_operator(settings):
-    client, _ = make_client(settings)
+    client, app = make_client(settings)
     start(client)
+    sign_in(client, app)
     assert client.get("/api/transfer").json()["enabled"] is False
     response = _connect(client)
     assert response.status_code == 503
@@ -492,13 +494,13 @@ def test_settings_read_the_transfer_variables():
         {
             "EASYMIGRATE_WEB_DEV": "1",
             "EASYMIGRATE_GCP_OPERATOR_PROJECT": "em-operator",
-            "EASYMIGRATE_GCP_MASTER_KEY": "{}",
+            "EASYMIGRATE_GCP_MASTER_KEY": '{"private_key": "x"}',
             "EASYMIGRATE_SELF_URL": "https://api.example",
         }
     )
     assert (s.gcp_operator_project, s.gcp_master_key, s.self_url) == (
         "em-operator",
-        "{}",
+        '{"private_key": "x"}',
         "https://api.example",
     )
 
@@ -686,8 +688,9 @@ def test_a_retry_that_finds_some_resources_already_gone_still_proceeds(world, to
 
 
 def test_connecting_needs_a_scan_first(settings):
-    client, _ = make_client(settings, operator=FakeOperator())
+    client, app = make_client(settings, operator=FakeOperator())
     start(client)
+    sign_in(client, app)
     response = _connect(client)
     assert response.status_code == 400
     assert response.json()["detail"] == "Scan your AWS account first."

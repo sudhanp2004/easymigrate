@@ -1,42 +1,71 @@
-"""Where hosted workspaces live: their record, their encrypted project archive, and the
-rate-limit counters. `PostgresStore` in production (Neon), `MemoryStore` in tests and
-local development."""
+"""Where hosted data lives: workspaces and their encrypted archives, accounts and sessions, the
+audit trail, job history, and the rate-limit counters.
+
+`PostgresStore` (store_postgres.py) in production, `MemoryStore` in tests and local runs. Both
+satisfy the `Store` protocol and run against the same contract tests.
+"""
 
 from __future__ import annotations
 
 import threading
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
+from easymigrate.web.models import AuditEvent, JobHistory, User, WorkspaceRecord
+from easymigrate.web.store_postgres import PostgresStore
 
-@dataclass
-class WorkspaceRecord:
-    id: str
-    secret_hash: str
-    external_id: str
-    region: str | None
-    role_arn: str | None
-    account_id: str | None
-    created_at: datetime
-    last_active_at: datetime
-    gcp_project: str | None = None
-    gcp_sa: str | None = None
-    gcp_region: str | None = None
-
-    @property
-    def ws8(self) -> str:
-        return self.id[:8]
+__all__ = [
+    "AuditEvent",
+    "JobHistory",
+    "MemoryStore",
+    "PostgresStore",
+    "Store",
+    "User",
+    "WorkspaceRecord",
+]
 
 
 class Store(Protocol):
+    # workspaces
     def create(self, rec: WorkspaceRecord) -> None: ...
     def by_secret_hash(self, secret_hash: str) -> WorkspaceRecord | None: ...
+    def by_id(self, workspace_id: str) -> WorkspaceRecord | None: ...
+    def workspaces_for_user(self, user_id: str) -> list[WorkspaceRecord]: ...
     def update(self, rec: WorkspaceRecord) -> None: ...
     def delete(self, workspace_id: str) -> None: ...
     def save_archive(self, workspace_id: str, data: bytes) -> None: ...
     def load_archive(self, workspace_id: str) -> bytes | None: ...
-    def inactive_since(self, cutoff: datetime) -> list[str]: ...
+    def inactive_since(self, cutoff: datetime, user_cutoff: datetime | None = None) -> list[str]:
+        """Workspaces idle since before `cutoff` (anonymous) or `user_cutoff` (owned by an
+        account; defaults to `cutoff`)."""
+        ...
+
+    # accounts
+    def create_user(self, user: User) -> None: ...
+    def user_by_id(self, user_id: str) -> User | None: ...
+    def user_by_subject(self, provider: str, subject: str) -> User | None: ...
+    def user_by_email(self, email: str) -> User | None: ...
+    def update_user(self, user: User) -> None: ...
+    def delete_user(self, user_id: str) -> None: ...
+    def create_session(
+        self, token_hash: str, user_id: str, created_at: datetime, expires_at: datetime
+    ) -> None: ...
+    def user_for_session(self, token_hash: str, now: datetime) -> User | None: ...
+    def delete_session(self, token_hash: str) -> None: ...
+    def prune_sessions(self, now: datetime) -> None: ...
+
+    # traceability
+    def add_audit(self, event: AuditEvent) -> None: ...
+    def list_audit(
+        self, limit: int = 100, user_id: str | None = None, workspace_id: str | None = None
+    ) -> list[AuditEvent]: ...
+    def upsert_job(self, job: JobHistory) -> None: ...
+    def list_jobs(
+        self, limit: int = 100, user_id: str | None = None, workspace_id: str | None = None
+    ) -> list[JobHistory]: ...
+
+    # rate limits
     def hit(self, key: str, window_s: int, limit: int, now: datetime | None = None) -> bool: ...
     def prune_rate_hits(self, cutoff: datetime) -> None: ...
 
@@ -51,7 +80,12 @@ class MemoryStore:
         self._records: dict[str, WorkspaceRecord] = {}
         self._archives: dict[str, bytes] = {}
         self._hits: dict[str, list[datetime]] = {}
+        self._users: dict[str, User] = {}
+        self._sessions: dict[str, tuple[str, datetime]] = {}
+        self._audit: list[AuditEvent] = []
+        self._jobs: dict[str, JobHistory] = {}
 
+    # workspaces ---------------------------------------------------------------------------
     def create(self, rec: WorkspaceRecord) -> None:
         with self._lock:
             self._records[rec.id] = replace(rec)
@@ -62,6 +96,16 @@ class MemoryStore:
                 if rec.secret_hash == secret_hash:
                     return replace(rec)
         return None
+
+    def by_id(self, workspace_id: str) -> WorkspaceRecord | None:
+        with self._lock:
+            rec = self._records.get(workspace_id)
+            return replace(rec) if rec else None
+
+    def workspaces_for_user(self, user_id: str) -> list[WorkspaceRecord]:
+        with self._lock:
+            owned = [replace(r) for r in self._records.values() if r.user_id == user_id]
+        return sorted(owned, key=lambda r: r.last_active_at, reverse=True)
 
     def update(self, rec: WorkspaceRecord) -> None:
         with self._lock:
@@ -82,10 +126,108 @@ class MemoryStore:
         with self._lock:
             return self._archives.get(workspace_id)
 
-    def inactive_since(self, cutoff: datetime) -> list[str]:
+    def inactive_since(self, cutoff: datetime, user_cutoff: datetime | None = None) -> list[str]:
+        user_cutoff = user_cutoff or cutoff
         with self._lock:
-            return sorted(r.id for r in self._records.values() if r.last_active_at < cutoff)
+            return sorted(
+                r.id
+                for r in self._records.values()
+                if r.last_active_at < (user_cutoff if r.user_id else cutoff)
+            )
 
+    # accounts -----------------------------------------------------------------------------
+    def create_user(self, user: User) -> None:
+        with self._lock:
+            self._users[user.id] = replace(user)
+
+    def user_by_id(self, user_id: str) -> User | None:
+        with self._lock:
+            user = self._users.get(user_id)
+            return replace(user) if user else None
+
+    def user_by_subject(self, provider: str, subject: str) -> User | None:
+        with self._lock:
+            for user in self._users.values():
+                if user.provider == provider and user.provider_subject == subject:
+                    return replace(user)
+        return None
+
+    def user_by_email(self, email: str) -> User | None:
+        with self._lock:
+            for user in self._users.values():
+                if user.email.lower() == email.lower():
+                    return replace(user)
+        return None
+
+    def update_user(self, user: User) -> None:
+        with self._lock:
+            if user.id in self._users:
+                self._users[user.id] = replace(user)
+
+    def delete_user(self, user_id: str) -> None:
+        with self._lock:
+            self._users.pop(user_id, None)
+            self._sessions = {h: v for h, v in self._sessions.items() if v[0] != user_id}
+            for rec in self._records.values():
+                if rec.user_id == user_id:
+                    rec.user_id = None
+
+    def create_session(
+        self, token_hash: str, user_id: str, created_at: datetime, expires_at: datetime
+    ) -> None:
+        with self._lock:
+            self._sessions[token_hash] = (user_id, expires_at)
+
+    def user_for_session(self, token_hash: str, now: datetime) -> User | None:
+        with self._lock:
+            entry = self._sessions.get(token_hash)
+            if entry is None or entry[1] <= now:
+                return None
+            user = self._users.get(entry[0])
+            return replace(user) if user else None
+
+    def delete_session(self, token_hash: str) -> None:
+        with self._lock:
+            self._sessions.pop(token_hash, None)
+
+    def prune_sessions(self, now: datetime) -> None:
+        with self._lock:
+            self._sessions = {h: v for h, v in self._sessions.items() if v[1] > now}
+
+    # traceability -------------------------------------------------------------------------
+    def add_audit(self, event: AuditEvent) -> None:
+        with self._lock:
+            self._audit.append(replace(event))
+
+    def list_audit(
+        self, limit: int = 100, user_id: str | None = None, workspace_id: str | None = None
+    ) -> list[AuditEvent]:
+        with self._lock:
+            events = [
+                replace(e)
+                for e in self._audit
+                if (user_id is None or e.user_id == user_id)
+                and (workspace_id is None or e.workspace_id == workspace_id)
+            ]
+        return sorted(events, key=lambda e: e.at, reverse=True)[:limit]
+
+    def upsert_job(self, job: JobHistory) -> None:
+        with self._lock:
+            self._jobs[job.job_id] = replace(job)
+
+    def list_jobs(
+        self, limit: int = 100, user_id: str | None = None, workspace_id: str | None = None
+    ) -> list[JobHistory]:
+        with self._lock:
+            jobs = [
+                replace(j)
+                for j in self._jobs.values()
+                if (user_id is None or j.user_id == user_id)
+                and (workspace_id is None or j.workspace_id == workspace_id)
+            ]
+        return sorted(jobs, key=lambda j: j.started_at, reverse=True)[:limit]
+
+    # rate limits --------------------------------------------------------------------------
     def hit(self, key: str, window_s: int, limit: int, now: datetime | None = None) -> bool:
         now = now or _now()
         cutoff = now - timedelta(seconds=window_s)
@@ -100,144 +242,3 @@ class MemoryStore:
     def prune_rate_hits(self, cutoff: datetime) -> None:
         with self._lock:
             self._hits = {k: [at for at in v if at > cutoff] for k, v in self._hits.items() if v}
-
-
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS workspaces (
-    id text PRIMARY KEY,
-    secret_hash text UNIQUE NOT NULL,
-    external_id text NOT NULL,
-    region text,
-    role_arn text,
-    account_id text,
-    created_at timestamptz NOT NULL,
-    last_active_at timestamptz NOT NULL,
-    gcp_project text,
-    gcp_sa text,
-    gcp_region text
-);
-ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS gcp_project text;
-ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS gcp_sa text;
-ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS gcp_region text;
-CREATE TABLE IF NOT EXISTS archives (
-    workspace_id text PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
-    data bytea NOT NULL,
-    updated_at timestamptz NOT NULL
-);
-CREATE TABLE IF NOT EXISTS rate_hits (key text NOT NULL, at timestamptz NOT NULL);
-CREATE INDEX IF NOT EXISTS rate_hits_key_at ON rate_hits (key, at);
-"""
-
-_COLUMNS = (
-    "id, secret_hash, external_id, region, role_arn, account_id, created_at, "
-    "last_active_at, gcp_project, gcp_sa, gcp_region"
-)
-
-
-class PostgresStore:
-    """One short connection per call: traffic is low and Neon suspends idle computes, so a
-    pool would mostly hold dead connections."""
-
-    def __init__(self, url: str) -> None:
-        import psycopg
-
-        self._psycopg = psycopg
-        self._url = url
-        with self._connect() as conn:
-            conn.execute(_SCHEMA)
-
-    def _connect(self):
-        return self._psycopg.connect(self._url, autocommit=True)
-
-    def reset_for_tests(self) -> None:
-        with self._connect() as conn:
-            conn.execute("TRUNCATE workspaces, archives, rate_hits")
-
-    def create(self, rec: WorkspaceRecord) -> None:
-        with self._connect() as conn:
-            conn.execute(
-                f"INSERT INTO workspaces ({_COLUMNS}) VALUES ({', '.join(['%s'] * 11)})",
-                (
-                    rec.id,
-                    rec.secret_hash,
-                    rec.external_id,
-                    rec.region,
-                    rec.role_arn,
-                    rec.account_id,
-                    rec.created_at,
-                    rec.last_active_at,
-                    rec.gcp_project,
-                    rec.gcp_sa,
-                    rec.gcp_region,
-                ),
-            )
-
-    def by_secret_hash(self, secret_hash: str) -> WorkspaceRecord | None:
-        with self._connect() as conn:
-            row = conn.execute(
-                f"SELECT {_COLUMNS} FROM workspaces WHERE secret_hash = %s", (secret_hash,)
-            ).fetchone()
-        return WorkspaceRecord(*row) if row else None
-
-    def update(self, rec: WorkspaceRecord) -> None:
-        with self._connect() as conn:
-            conn.execute(
-                "UPDATE workspaces SET region = %s, role_arn = %s, account_id = %s, "
-                "last_active_at = %s, gcp_project = %s, gcp_sa = %s, gcp_region = %s WHERE id = %s",
-                (
-                    rec.region,
-                    rec.role_arn,
-                    rec.account_id,
-                    rec.last_active_at,
-                    rec.gcp_project,
-                    rec.gcp_sa,
-                    rec.gcp_region,
-                    rec.id,
-                ),
-            )
-
-    def delete(self, workspace_id: str) -> None:
-        with self._connect() as conn:
-            conn.execute("DELETE FROM workspaces WHERE id = %s", (workspace_id,))
-
-    def save_archive(self, workspace_id: str, data: bytes) -> None:
-        with self._connect() as conn:
-            conn.execute(
-                "INSERT INTO archives (workspace_id, data, updated_at) "
-                "SELECT id, %s, now() FROM workspaces WHERE id = %s "
-                "ON CONFLICT (workspace_id) DO UPDATE SET data = EXCLUDED.data, "
-                "updated_at = EXCLUDED.updated_at",
-                (data, workspace_id),
-            )
-
-    def load_archive(self, workspace_id: str) -> bytes | None:
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT data FROM archives WHERE workspace_id = %s", (workspace_id,)
-            ).fetchone()
-        return bytes(row[0]) if row else None
-
-    def inactive_since(self, cutoff: datetime) -> list[str]:
-        with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT id FROM workspaces WHERE last_active_at < %s ORDER BY id", (cutoff,)
-            ).fetchall()
-        return [row[0] for row in rows]
-
-    def hit(self, key: str, window_s: int, limit: int, now: datetime | None = None) -> bool:
-        now = now or _now()
-        cutoff = now - timedelta(seconds=window_s)
-        with self._connect() as conn, conn.transaction():
-            conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (key,))
-            conn.execute("DELETE FROM rate_hits WHERE key = %s AND at <= %s", (key, cutoff))
-            (count,) = conn.execute(
-                "SELECT count(*) FROM rate_hits WHERE key = %s", (key,)
-            ).fetchone()
-            if count >= limit:
-                return False
-            conn.execute("INSERT INTO rate_hits (key, at) VALUES (%s, %s)", (key, now))
-            return True
-
-    def prune_rate_hits(self, cutoff: datetime) -> None:
-        with self._connect() as conn:
-            conn.execute("DELETE FROM rate_hits WHERE at <= %s", (cutoff,))

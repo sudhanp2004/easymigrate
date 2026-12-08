@@ -420,6 +420,7 @@ ui = [
 web = [
     { name = "cryptography" },
     { name = "fastapi" },
+    { name = "httpx" },
     { name = "psycopg", extra = ["binary"] },
     { name = "sse-starlette" },
     { name = "uvicorn", extra = ["standard"] },
@@ -440,6 +441,7 @@ requires-dist = [
     { name = "fastapi", marker = "extra == 'ui'", specifier = ">=0.111" },
     { name = "fastapi", marker = "extra == 'web'", specifier = ">=0.111" },
     { name = "google-cloud-storage", specifier = ">=2.16" },
+    { name = "httpx", marker = "extra == 'web'", specifier = ">=0.27" },
     { name = "psycopg", extras = ["binary"], marker = "extra == 'web'", specifier = ">=3.2" },
     { name = "pydantic", specifier = ">=2.7" },
     { name = "pyyaml", specifier = ">=6.0" },

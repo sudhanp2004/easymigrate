@@ -61,8 +61,12 @@ class JobStore:
     so a crash between writing and launching can never orphan a running thread with no
     record on disk."""
 
-    def __init__(self, project: Project) -> None:
+    def __init__(
+        self, project: Project, listener: Callable[[JobRecord], None] | None = None
+    ) -> None:
         self.project = project
+        # Told about every record written (the hosted app keeps a history in its database).
+        self.listener = listener
         self._lock = threading.Lock()
 
     def _record_path(self, job_id: str) -> Path:
@@ -73,6 +77,11 @@ class JobStore:
 
     def _write(self, record: JobRecord) -> None:
         self.project.write_json(self._record_path(record.id), record)
+        if self.listener is not None:
+            try:
+                self.listener(record)
+            except Exception:  # noqa: BLE001 - a history failure must not fail the job
+                pass
 
     def _all_records(self) -> list[JobRecord]:
         jobs_dir = self.project.jobs_dir

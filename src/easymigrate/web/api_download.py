@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 
 from easymigrate.core import pipeline
 from easymigrate.core.errors import EasyMigrateError
 from easymigrate.core.report import build_report
 from easymigrate.ir.base import StrictModel
-from easymigrate.web.deps import Proj, Ws
+from easymigrate.web import audit
+from easymigrate.web.deps import Ctx, Proj, Ws
 from easymigrate.web.download import build_zip
 from easymigrate.web.transfer import GCP_PROJECT, GCP_REGION
 
@@ -30,7 +31,7 @@ def report_markdown(current: Proj) -> dict:
 
 
 @router.post("/api/download")
-def download(body: DownloadRequest, rec: Ws, current: Proj) -> Response:
+def download(body: DownloadRequest, request: Request, rec: Ws, current: Proj, ctx: Ctx) -> Response:
     gcp_project = body.gcp_project.strip() or DEFAULT_GCP_PROJECT
     if not GCP_PROJECT.match(gcp_project):
         raise HTTPException(
@@ -55,6 +56,7 @@ def download(body: DownloadRequest, rec: Ws, current: Proj) -> Response:
                 ),
             ) from None
         raise
+    audit.record(ctx, request, "download", rec=rec, files=len(summary.files))
     source_config = current.load_config().source
     account = rec.account_id or (source_config.account_id if source_config else "aws")
     region = source_config.region if source_config else (rec.region or "region")

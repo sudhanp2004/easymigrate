@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from easymigrate.web.store import WorkspaceRecord
+from easymigrate.web.store import AuditEvent, JobHistory, User, WorkspaceRecord
 
 T0 = datetime(2026, 10, 28, 12, 0, tzinfo=UTC)
 
@@ -68,3 +68,124 @@ def test_hit_limits_within_window(store):
     assert store.hit("ip:2", 3600, 3, now=T0 + timedelta(minutes=5)) is True
     # an hour after the first hit, its slot is free again
     assert store.hit("ip:1", 3600, 3, now=T0 + timedelta(minutes=61)) is True
+
+
+def _user(id_="u1", provider="google", subject="g-1", email="a@example.com") -> User:
+    return User(
+        id=id_,
+        email=email,
+        name="Ada",
+        provider=provider,
+        provider_subject=subject,
+        created_at=T0,
+        last_login_at=T0,
+    )
+
+
+def test_users_are_found_by_id_subject_and_email_ignoring_case(store):
+    store.create_user(_user())
+    assert store.user_by_id("u1").email == "a@example.com"
+    assert store.user_by_subject("google", "g-1").id == "u1"
+    assert store.user_by_subject("github", "g-1") is None
+    assert store.user_by_email("A@Example.COM").id == "u1"
+    assert store.user_by_email("nobody@example.com") is None
+
+
+def test_update_user_changes_name_email_and_last_login(store):
+    store.create_user(_user())
+    user = store.user_by_id("u1")
+    user.name, user.email, user.last_login_at = "Ada L", "ada@example.com", T0 + timedelta(days=1)
+    store.update_user(user)
+    got = store.user_by_id("u1")
+    assert (got.name, got.email, got.last_login_at) == (
+        "Ada L",
+        "ada@example.com",
+        user.last_login_at,
+    )
+
+
+def test_sessions_resolve_until_they_expire_and_can_be_deleted(store):
+    store.create_user(_user())
+    store.create_session("h1", "u1", T0, T0 + timedelta(days=30))
+    assert store.user_for_session("h1", T0 + timedelta(days=1)).id == "u1"
+    assert store.user_for_session("h1", T0 + timedelta(days=31)) is None
+    assert store.user_for_session("unknown", T0) is None
+    store.delete_session("h1")
+    assert store.user_for_session("h1", T0 + timedelta(days=1)) is None
+
+
+def test_prune_sessions_drops_only_the_expired(store):
+    store.create_user(_user())
+    store.create_session("old", "u1", T0, T0 + timedelta(days=1))
+    store.create_session("new", "u1", T0, T0 + timedelta(days=30))
+    store.prune_sessions(T0 + timedelta(days=2))
+    assert store.user_for_session("old", T0 + timedelta(hours=1)) is None
+    assert store.user_for_session("new", T0 + timedelta(days=2)).id == "u1"
+
+
+def test_deleting_a_user_removes_sessions_and_unlinks_workspaces(store):
+    store.create_user(_user())
+    store.create_session("h1", "u1", T0, T0 + timedelta(days=30))
+    owned = _rec("o" * 32, "ho")
+    owned.user_id = "u1"
+    store.create(owned)
+
+    store.delete_user("u1")
+
+    assert store.user_by_id("u1") is None
+    assert store.user_for_session("h1", T0) is None
+    assert store.by_id("o" * 32).user_id is None
+
+
+def test_workspaces_by_id_and_by_owner(store):
+    store.create_user(_user())
+    mine_old, mine_new, other = _rec("a" * 32, "h-a"), _rec("b" * 32, "h-b"), _rec("c" * 32, "h-c")
+    mine_old.user_id = mine_new.user_id = "u1"
+    mine_new.last_active_at = T0 + timedelta(hours=1)
+    for rec in (mine_old, mine_new, other):
+        store.create(rec)
+
+    assert store.by_id("a" * 32).user_id == "u1"
+    assert store.by_id("z" * 32) is None
+    assert [r.id for r in store.workspaces_for_user("u1")] == ["b" * 32, "a" * 32]
+    assert store.workspaces_for_user("nobody") == []
+
+
+def test_signed_in_workspaces_are_kept_longer_than_anonymous_ones(store):
+    store.create_user(_user())
+    anonymous, owned = _rec("a" * 32, "h-a"), _rec("b" * 32, "h-b")
+    owned.user_id = "u1"
+    store.create(anonymous)
+    store.create(owned)
+
+    # both idle since T0; anonymous cutoff is later than the signed-in one
+    cutoff, user_cutoff = T0 + timedelta(days=7), T0 - timedelta(days=1)
+    assert store.inactive_since(cutoff, user_cutoff) == ["a" * 32]
+    assert store.inactive_since(cutoff) == ["a" * 32, "b" * 32]
+
+
+def test_audit_events_are_listed_newest_first_and_can_be_filtered(store):
+    store.add_audit(AuditEvent(T0, "login", user_id="u1", detail={"provider": "google"}))
+    store.add_audit(AuditEvent(T0 + timedelta(minutes=1), "scan.start", workspace_id="w1"))
+    store.add_audit(
+        AuditEvent(T0 + timedelta(minutes=2), "apply.start", user_id="u1", workspace_id="w1")
+    )
+
+    assert [e.event for e in store.list_audit()] == ["apply.start", "scan.start", "login"]
+    assert [e.event for e in store.list_audit(user_id="u1")] == ["apply.start", "login"]
+    assert [e.event for e in store.list_audit(workspace_id="w1", limit=1)] == ["apply.start"]
+    assert store.list_audit(user_id="u1")[1].detail == {"provider": "google"}
+
+
+def test_job_history_is_updated_in_place_and_filtered(store):
+    store.upsert_job(JobHistory("j1", "w1", "u1", "apply", "running", T0))
+    store.upsert_job(JobHistory("j2", "w2", None, "scan", "succeeded", T0 + timedelta(minutes=1)))
+    store.upsert_job(
+        JobHistory("j1", "w1", "u1", "apply", "failed", T0, T0 + timedelta(minutes=5), "boom")
+    )
+
+    jobs = store.list_jobs()
+    assert [j.job_id for j in jobs] == ["j2", "j1"]
+    j1 = store.list_jobs(user_id="u1")[0]
+    assert (j1.status, j1.error, j1.finished_at) == ("failed", "boom", T0 + timedelta(minutes=5))
+    assert [j.job_id for j in store.list_jobs(workspace_id="w2")] == ["j2"]

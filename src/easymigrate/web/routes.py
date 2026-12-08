@@ -8,7 +8,16 @@ from fastapi import FastAPI
 from easymigrate.ui.routes import jobs as job_routes
 from easymigrate.ui.routes import review as review_routes
 from easymigrate.ui.routes.deps import RouteDeps
-from easymigrate.web import api_aws, api_download, api_scan, api_workspace, deps, transfer
+from easymigrate.web import (
+    api_admin,
+    api_auth,
+    api_aws,
+    api_download,
+    api_scan,
+    api_workspace,
+    deps,
+    transfer,
+)
 from easymigrate.web.context import HEAVY_SLOT_TTL, SLOT_TTL, ScanSlots
 
 __all__ = ["HEAVY_SLOT_TTL", "SLOT_TTL", "ScanSlots", "register"]
@@ -20,6 +29,8 @@ def register(app: FastAPI) -> None:
     job_routes.register(app, shared)
     for router in (
         api_workspace.router,
+        api_auth.router,
+        api_admin.router,
         api_aws.router,
         api_scan.router,
         api_download.router,

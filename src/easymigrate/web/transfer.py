@@ -15,7 +15,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 
 from easymigrate.core import pipeline, registry
 from easymigrate.core.errors import Declined, EasyMigrateError, NotReady
@@ -23,8 +23,9 @@ from easymigrate.core.project import Project, StageInputMissing
 from easymigrate.ir.base import StrictModel
 from easymigrate.ui.jobs import JobAlreadyRunning, JobRecord, JobStore
 from easymigrate.ui.routes.stages import plan_fingerprint
+from easymigrate.web import audit
 from easymigrate.web.context import AppContext
-from easymigrate.web.deps import Ctx, Jobs, Proj, Ws
+from easymigrate.web.deps import Ctx, Jobs, OptUser, Proj, SignedIn, Ws
 from easymigrate.web.store import WorkspaceRecord
 from easymigrate.web.workspaces import KILLED_MARKER, WorkspaceManager
 
@@ -311,12 +312,20 @@ def _start_job(
 
 
 @router.get("/api/transfer")
-def get_transfer(rec: Ws, project: Proj, store: Jobs, ctx: Ctx) -> dict:
-    return _state_for(ctx, rec, project, store)
+def get_transfer(rec: Ws, project: Proj, store: Jobs, ctx: Ctx, user: OptUser) -> dict:
+    return {**_state_for(ctx, rec, project, store), "signed_in": user is not None}
 
 
 @router.post("/api/transfer/connect")
-def connect(body: ConnectRequest, rec: Ws, project: Proj, store: Jobs, ctx: Ctx) -> dict:
+def connect(
+    body: ConnectRequest,
+    request: Request,
+    user: SignedIn,
+    rec: Ws,
+    project: Proj,
+    store: Jobs,
+    ctx: Ctx,
+) -> dict:
     operator = _need_operator(ctx)
     if store.active() is not None:
         raise HTTPException(status_code=409, detail="A job is running. Wait for it to finish.")
@@ -344,11 +353,12 @@ def connect(body: ConnectRequest, rec: Ws, project: Proj, store: Jobs, ctx: Ctx)
         raise HTTPException(status_code=502, detail=str(exc)) from None
     rec.gcp_project = gcp_project
     ctx.store.update(rec)
+    audit.record(ctx, request, "gcp.connect", user=user, rec=rec, project=gcp_project)
     return _state_for(ctx, rec, project, store)
 
 
 @router.post("/api/transfer/test")
-def test_access(rec: Ws, project: Proj, ctx: Ctx) -> dict:
+def test_access(user: SignedIn, rec: Ws, project: Proj, ctx: Ctx) -> dict:
     operator = _need_operator(ctx)
     gcp_project = _need_connected(rec)
     if not ctx.store.hit(f"gcp-test:{rec.id}", 86400, TESTS_PER_DAY):
@@ -362,7 +372,9 @@ def test_access(rec: Ws, project: Proj, ctx: Ctx) -> dict:
 
 
 @router.post("/api/transfer/disconnect")
-def disconnect(rec: Ws, project: Proj, store: Jobs, ctx: Ctx) -> dict:
+def disconnect(
+    request: Request, user: SignedIn, rec: Ws, project: Proj, store: Jobs, ctx: Ctx
+) -> dict:
     operator = _need_operator(ctx)
     if store.active() is not None:
         raise HTTPException(status_code=409, detail="A job is running. Wait for it to finish.")
@@ -378,13 +390,22 @@ def disconnect(rec: Ws, project: Proj, store: Jobs, ctx: Ctx) -> dict:
         operator.delete_service_account(rec.id)
     except registry.GcpAccessError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from None
+    audit.record(ctx, request, "gcp.disconnect", user=user, rec=rec, project=rec.gcp_project)
     rec.gcp_project = rec.gcp_sa = rec.gcp_region = None
     ctx.store.update(rec)
     return _state_for(ctx, rec, project, store)
 
 
 @router.post("/api/transfer/plan", status_code=202)
-def start_plan(body: PlanRequest, rec: Ws, project: Proj, store: Jobs, ctx: Ctx) -> JobRecord:
+def start_plan(
+    body: PlanRequest,
+    request: Request,
+    user: SignedIn,
+    rec: Ws,
+    project: Proj,
+    store: Jobs,
+    ctx: Ctx,
+) -> JobRecord:
     _need_operator(ctx)
     gcp_project = _need_connected(rec)
     region = (body.gcp_region or "").strip() or None
@@ -415,11 +436,21 @@ def start_plan(body: PlanRequest, rec: Ws, project: Proj, store: Jobs, ctx: Ctx)
         rec.gcp_region = target.region if target else region
         ctx.store.update(rec)
 
-    return _start_job(ctx, rec, project, store, "plan", work)
+    job = _start_job(ctx, rec, project, store, "plan", work)
+    audit.record(ctx, request, "plan.start", user=user, rec=rec, region=region, job=job.id)
+    return job
 
 
 @router.post("/api/transfer/apply", status_code=202)
-def start_apply(body: ApplyRequest, rec: Ws, project: Proj, store: Jobs, ctx: Ctx) -> JobRecord:
+def start_apply(
+    body: ApplyRequest,
+    request: Request,
+    user: SignedIn,
+    rec: Ws,
+    project: Proj,
+    store: Jobs,
+    ctx: Ctx,
+) -> JobRecord:
     _need_operator(ctx)
     _need_connected(rec)
     current = plan_fingerprint(project)
@@ -457,11 +488,17 @@ def start_apply(body: ApplyRequest, rec: Ws, project: Proj, store: Jobs, ctx: Ct
             for leftover in (project.secrets_path, project.tfplan_path, project.plan_lock_path):
                 leftover.unlink(missing_ok=True)
 
-    return _start_job(ctx, rec, project, store, "apply", work)
+    job = _start_job(ctx, rec, project, store, "apply", work)
+    audit.record(
+        ctx, request, "apply.start", user=user, rec=rec, project=rec.gcp_project, job=job.id
+    )
+    return job
 
 
 @router.post("/api/transfer/inspect", status_code=202)
-def start_inspect(rec: Ws, project: Proj, store: Jobs, ctx: Ctx) -> JobRecord:
+def start_inspect(
+    request: Request, user: SignedIn, rec: Ws, project: Proj, store: Jobs, ctx: Ctx
+) -> JobRecord:
     """Read what is in the Terraform state, for the destroy confirmation."""
     if not ctx.store.hit(f"inspect:{rec.id}", 86400, INSPECTS_PER_DAY):
         raise HTTPException(status_code=429, detail="Too many looks today. Try tomorrow.")
@@ -499,11 +536,21 @@ def start_inspect(rec: Ws, project: Proj, store: Jobs, ctx: Ctx) -> JobRecord:
             },
         )
 
-    return _start_job(ctx, rec, project, store, "inspect", work)
+    job = _start_job(ctx, rec, project, store, "inspect", work)
+    audit.record(ctx, request, "inspect.start", user=user, rec=rec, job=job.id)
+    return job
 
 
 @router.post("/api/transfer/destroy", status_code=202)
-def start_destroy(body: DestroyRequest, rec: Ws, project: Proj, store: Jobs, ctx: Ctx) -> JobRecord:
+def start_destroy(
+    body: DestroyRequest,
+    request: Request,
+    user: SignedIn,
+    rec: Ws,
+    project: Proj,
+    store: Jobs,
+    ctx: Ctx,
+) -> JobRecord:
     approved = sorted(body.addresses)
     if not approved:
         raise HTTPException(status_code=400, detail="Nothing was selected to destroy.")
@@ -554,4 +601,16 @@ def start_destroy(body: DestroyRequest, rec: Ws, project: Proj, store: Jobs, ctx
         project.secrets_path.unlink(missing_ok=True)
         (project.dir / PREVIEW_FILE).unlink(missing_ok=True)
 
-    return _start_job(ctx, rec, project, store, "destroy", work)
+    job = _start_job(ctx, rec, project, store, "destroy", work)
+    audit.record(
+        ctx,
+        request,
+        "destroy.start",
+        user=user,
+        rec=rec,
+        resources=len(approved),
+        lift_protection=body.remove_protection,
+        delete_bucket=body.delete_state_bucket,
+        job=job.id,
+    )
+    return job

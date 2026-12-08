@@ -5,11 +5,12 @@ from __future__ import annotations
 import re
 from urllib.parse import quote
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 
 from easymigrate.core.errors import SourceConnectionError
 from easymigrate.core.regions import REGION_MAP
 from easymigrate.ir.base import StrictModel
+from easymigrate.web import audit
 from easymigrate.web.deps import Ctx, Ws
 
 router = APIRouter()
@@ -54,7 +55,7 @@ def aws_setup(region: str, rec: Ws, ctx: Ctx) -> dict:
 
 
 @router.post("/api/aws/connect")
-def aws_connect(body: ConnectRequest, rec: Ws, ctx: Ctx) -> dict:
+def aws_connect(body: ConnectRequest, request: Request, rec: Ws, ctx: Ctx) -> dict:
     region = body.region.strip()
     role_arn = body.role_arn.strip()
     if region not in REGION_MAP:
@@ -79,4 +80,5 @@ def aws_connect(body: ConnectRequest, rec: Ws, ctx: Ctx) -> dict:
     account_id = ctx.source.account_id(connection)
     rec.region, rec.role_arn, rec.account_id = region, role_arn, account_id
     ctx.store.update(rec)
+    audit.record(ctx, request, "aws.connect", rec=rec, account_id=account_id, region=region)
     return {"account_id": account_id}

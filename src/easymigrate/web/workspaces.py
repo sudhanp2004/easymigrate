@@ -30,6 +30,7 @@ from easymigrate.web.store import Store, WorkspaceRecord
 log = logging.getLogger("easymigrate.web")
 
 RETENTION = timedelta(days=7)
+ACCOUNT_RETENTION = timedelta(days=30)
 # Jobs whose death can leave a Terraform state lock behind.
 HEAVY_STAGES = {"plan", "apply", "destroy"}
 KILLED_MARKER = "killed_job"
@@ -65,7 +66,9 @@ class WorkspaceManager:
     def _root(self, rec: WorkspaceRecord):
         return self.settings.data_dir / rec.id
 
-    def create(self, now: datetime | None = None) -> tuple[WorkspaceRecord, str]:
+    def create(
+        self, now: datetime | None = None, user_id: str | None = None
+    ) -> tuple[WorkspaceRecord, str]:
         now = now or datetime.now(UTC)
         secret = secrets.token_urlsafe(32)
         rec = WorkspaceRecord(
@@ -77,6 +80,7 @@ class WorkspaceManager:
             account_id=None,
             created_at=now,
             last_active_at=now,
+            user_id=user_id,
         )
         self.store.create(rec)
         return rec, secret
@@ -88,6 +92,19 @@ class WorkspaceManager:
             return None
         rec = self.store.by_secret_hash(secret_hash(secret))
         if rec is None:
+            return None
+        now = now or datetime.now(UTC)
+        if now - rec.last_active_at >= TOUCH_EVERY:
+            rec.last_active_at = now
+            self.store.update(rec)
+        return rec
+
+    def authenticate_owned(
+        self, workspace_id: str, user_id: str, now: datetime | None = None
+    ) -> WorkspaceRecord | None:
+        """A workspace by id, if it belongs to `user_id` (touching its activity time)."""
+        rec = self.store.by_id(workspace_id)
+        if rec is None or rec.user_id != user_id:
             return None
         now = now or datetime.now(UTC)
         if now - rec.last_active_at >= TOUCH_EVERY:
@@ -161,7 +178,7 @@ class WorkspaceManager:
 
     def cleanup(self, now: datetime | None = None) -> int:
         now = now or datetime.now(UTC)
-        stale = self.store.inactive_since(now - RETENTION)
+        stale = self.store.inactive_since(now - RETENTION, now - ACCOUNT_RETENTION)
         for workspace_id in stale:
             self.store.delete(workspace_id)
             shutil.rmtree(self.settings.data_dir / workspace_id, ignore_errors=True)

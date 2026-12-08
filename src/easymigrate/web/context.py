@@ -12,7 +12,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from easymigrate.core.project import Project
-from easymigrate.ui.jobs import JobStore
+from easymigrate.ui.jobs import JobRecord, JobStore
+from easymigrate.web.models import JobHistory
 from easymigrate.web.settings import WebSettings
 from easymigrate.web.store import Store
 from easymigrate.web.workspaces import WorkspaceManager
@@ -58,6 +59,7 @@ class AppContext:
     slots: ScanSlots
     heavy: ScanSlots
     operator: Any = None  # registry.GcpOperator, or None when transfer is switched off
+    http: Any = None  # an httpx.Client for sign-in calls; None builds one per call
     _job_stores: dict[str, JobStore] = field(default_factory=dict)
     _job_stores_lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -69,8 +71,25 @@ class AppContext:
         with self._job_stores_lock:
             store = self._job_stores.get(workspace_id)
             if store is None or store.project.root != project.root:
-                store = self._job_stores[workspace_id] = JobStore(project)
+                store = self._job_stores[workspace_id] = JobStore(
+                    project, listener=lambda record: self._record_job(workspace_id, record)
+                )
             return store
+
+    def _record_job(self, workspace_id: str, record: JobRecord) -> None:
+        owner = self.store.by_id(workspace_id)
+        self.store.upsert_job(
+            JobHistory(
+                job_id=record.id,
+                workspace_id=workspace_id,
+                user_id=owner.user_id if owner else None,
+                stage=record.stage,
+                status=record.status,
+                started_at=record.started_at,
+                finished_at=record.finished_at,
+                error=(record.error or None) and record.error[:2000],
+            )
+        )
 
     def forget_jobs(self, workspace_id: str) -> None:
         with self._job_stores_lock:

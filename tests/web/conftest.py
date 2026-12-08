@@ -32,12 +32,29 @@ def settings(tmp_path) -> WebSettings:
 _PG = os.environ.get("EASYMIGRATE_TEST_DATABASE_URL")
 
 
+@pytest.fixture(scope="session")
+def pg_schema():
+    """A throwaway schema for the Postgres runs, so tests can never touch real tables even if
+    the URL points at a database that holds real data."""
+    if not _PG:
+        pytest.skip("EASYMIGRATE_TEST_DATABASE_URL not set")
+    import uuid
+
+    import psycopg
+
+    name = f"test_{uuid.uuid4().hex[:12]}"
+    with psycopg.connect(_PG, autocommit=True) as conn:
+        conn.execute(f"CREATE SCHEMA {name}")
+    yield name
+    with psycopg.connect(_PG, autocommit=True) as conn:
+        conn.execute(f"DROP SCHEMA {name} CASCADE")
+
+
 @pytest.fixture(params=["memory", "postgres"])
 def store(request):
     if request.param == "memory":
         return MemoryStore()
-    if not _PG:
-        pytest.skip("EASYMIGRATE_TEST_DATABASE_URL not set")
-    pg = PostgresStore(_PG)
+    schema = request.getfixturevalue("pg_schema")
+    pg = PostgresStore(_PG, schema=schema)
     pg.reset_for_tests()
     return pg

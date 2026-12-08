@@ -6,15 +6,22 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request, Response
 
 from easymigrate.core.project import Project
 from easymigrate.ui.jobs import JobStore
+from easymigrate.web.accounts import (
+    ACTIVE_COOKIE,
+    SESSION_COOKIE,
+    is_admin,
+    token_hash,
+)
 from easymigrate.web.context import AppContext
+from easymigrate.web.models import User, WorkspaceRecord
 from easymigrate.web.settings import WebSettings
-from easymigrate.web.store import WorkspaceRecord
 from easymigrate.web.workspaces import WorkspaceUnreadable
 
 log = logging.getLogger("easymigrate.web")
@@ -62,10 +69,63 @@ def get_ctx(request: Request) -> AppContext:
 Ctx = Annotated[AppContext, Depends(get_ctx)]
 
 
-def workspace(request: Request, ctx: Ctx) -> WorkspaceRecord:
+SIGN_IN_REQUIRED = "Sign in to move things to Google Cloud."
+
+
+def current_user(request: Request, ctx: Ctx) -> User | None:
+    """The signed-in account, from the session cookie; None for an anonymous visitor."""
+    token = request.cookies.get(SESSION_COOKIE)
+    user = ctx.store.user_for_session(token_hash(token), datetime.now(UTC)) if token else None
+    request.state.user_id = user.id if user else None
+    return user
+
+
+OptUser = Annotated[User | None, Depends(current_user)]
+
+
+def require_user(user: OptUser) -> User:
+    """For actions that need an account. 403, not 401: the visitor is not "logged out of a
+    session", they simply have to sign in first (a 401 means their workspace ended)."""
+    if user is None:
+        raise HTTPException(status_code=403, detail=SIGN_IN_REQUIRED)
+    return user
+
+
+SignedIn = Annotated[User, Depends(require_user)]
+
+
+def require_admin(user: SignedIn, ctx: Ctx) -> User:
+    if not is_admin(user, ctx.settings):
+        raise HTTPException(status_code=403, detail="Admins only.")
+    return user
+
+
+Admin = Annotated[User, Depends(require_admin)]
+
+
+def workspace(request: Request, ctx: Ctx, user: OptUser) -> WorkspaceRecord:
+    """The visitor's workspace. A signed-in visitor uses the workspace they chose (it must be
+    theirs); anyone else uses the one their secret cookie names. A signed-in visitor who
+    arrives with an anonymous workspace keeps it: it is attached to their account."""
+    if user is not None:
+        chosen = request.cookies.get(ACTIVE_COOKIE)
+        owned = ctx.manager.authenticate_owned(chosen, user.id) if chosen else None
+        if owned is not None:
+            request.state.workspace_id = owned.id
+            return owned
     rec = ctx.manager.authenticate(request.cookies.get(COOKIE))
-    if rec is None:
+    if rec is None and user is not None:
+        # A returning visitor on a new browser: continue with their latest migration.
+        owned_all = ctx.store.workspaces_for_user(user.id)
+        if owned_all:
+            request.state.workspace_id = owned_all[0].id
+            return owned_all[0]
+    if rec is None or (user is not None and rec.user_id not in (None, user.id)):
         raise HTTPException(status_code=401, detail=SESSION_ENDED)
+    if user is not None and rec.user_id is None:
+        rec.user_id = user.id
+        ctx.store.update(rec)
+    request.state.workspace_id = rec.id
     return rec
 
 
