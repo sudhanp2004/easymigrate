@@ -80,3 +80,20 @@ def test_database_password_variables_delegates_to_generator(monkeypatch):
     )
 
     assert registry.database_password_variables(object()) is sentinel
+
+
+def test_new_tofu_leaves_the_environment_alone_unless_one_is_given(monkeypatch, tmp_path):
+    calls = []
+
+    class RecordingTofu:
+        def __init__(self, *args, **kwargs):
+            calls.append((args, kwargs))
+
+    monkeypatch.setattr("easymigrate.engine.tofu.Tofu", RecordingTofu)
+    from easymigrate.core import registry
+
+    registry.new_tofu(tmp_path / "tofu", tmp_path)
+    registry.new_tofu(tmp_path / "tofu", tmp_path, {"PATH": "/bin"})
+
+    assert calls[0] == ((tmp_path / "tofu", tmp_path), {})  # the CLI keeps the user's own
+    assert calls[1] == ((tmp_path / "tofu", tmp_path), {"env": {"PATH": "/bin"}})

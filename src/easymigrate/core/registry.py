@@ -199,6 +199,8 @@ def new_tofu(
 ) -> tofu_engine.Tofu:
     """`extra_env`, when given, is the tofu subprocess's whole environment (nothing else is
     inherited); the CLI passes none and keeps the user's own."""
+    if extra_env is None:
+        return tofu_engine.Tofu(binary, workdir)
     return tofu_engine.Tofu(binary, workdir, env=extra_env)
 
 
