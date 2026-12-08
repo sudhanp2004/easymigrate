@@ -86,6 +86,13 @@ def test_render_builds_and_serves_the_web_app_from_the_same_address():
     assert (ROOT / "frontend/.env.hosted").read_text().count("VITE_API_BASE=\n") == 1
 
 
+def test_the_old_vercel_address_forwards_everything_to_the_render_site():
+    vercel = json.loads((ROOT / "frontend/vercel.json").read_text())
+    (redirect,) = vercel["redirects"]
+    assert redirect["destination"] == "https://easymigrate-api.onrender.com/:path*"
+    assert redirect["permanent"] is True
+
+
 def test_keepalive_workflow_pings_the_api_every_ten_minutes():
     workflow = yaml.safe_load((ROOT / ".github/workflows/keepalive.yml").read_text())
     assert workflow[True]["schedule"] == [{"cron": "*/10 * * * *"}]  # `on:` parses as True

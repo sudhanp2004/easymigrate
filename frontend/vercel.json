@@ -1,0 +1,14 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "true",
+  "buildCommand": "mkdir -p dist && echo EasyMigrate has moved > dist/index.html",
+  "outputDirectory": "dist",
+  "redirects": [
+    {
+      "source": "/:path*",
+      "destination": "https://easymigrate-api.onrender.com/:path*",
+      "permanent": true
+    }
+  ]
+}
