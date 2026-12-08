@@ -15,7 +15,9 @@ function stored(): Theme | null {
 }
 
 export function preferredTheme(): Theme {
-  return stored() ?? (window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+  return (
+    stored() ?? (window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+  )
 }
 
 export function applyTheme(theme: Theme): void {

@@ -80,7 +80,13 @@ export function Usage() {
             <p>
               Last{' '}
               {DAYS.map((d) => (
-                <button key={d} type="button" className="h-link" disabled={d === days} onClick={() => setDays(d)}>
+                <button
+                  key={d}
+                  type="button"
+                  className="h-link"
+                  disabled={d === days}
+                  onClick={() => setDays(d)}
+                >
                   {d} days{' '}
                 </button>
               ))}

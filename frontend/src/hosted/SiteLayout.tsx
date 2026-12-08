@@ -1,11 +1,12 @@
-import type { ReactNode } from "react";
-import { Link } from "react-router-dom";
-import { Brand } from "../app/Brand";
-import { AccountMenu } from "./AccountMenu";
-import { useAccount } from "./useAccount";
+import type { ReactNode } from 'react'
+import { Link } from 'react-router-dom'
+import { Brand } from '../app/Brand'
+import { AccountMenu } from './AccountMenu'
+import { ThemeToggle } from './ThemeToggle'
+import { useAccount } from './useAccount'
 
 export function SiteLayout({ children }: { children: ReactNode }) {
-  const account = useAccount();
+  const account = useAccount()
   return (
     <div className="h-site">
       <header className="h-site-header">
@@ -26,21 +27,14 @@ export function SiteLayout({ children }: { children: ReactNode }) {
       <main>{children}</main>
       <footer className="h-footer">
         <p>
-          EasyMigrate · free, read-only report · <Link to="/guide">Guide</Link>{" "}
-          · <Link to="/privacy">Privacy</Link> ·{" "}
-          <a
-            href="https://github.com/sudhanp2004/easymigrate"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
+          EasyMigrate · free, read-only report · <Link to="/guide">Guide</Link> ·{' '}
+          <Link to="/privacy">Privacy</Link> ·{' '}
+          <a href="https://github.com/sudhanp2004/easymigrate" target="_blank" rel="noopener noreferrer">
             Command-line version
           </a>
         </p>
-        <p className="h-hint">
-          Provided as is, without warranty. Always review the plan before you
-          apply it.
-        </p>
+        <p className="h-hint">Provided as is, without warranty. Always review the plan before you apply it.</p>
       </footer>
     </div>
-  );
+  )
 }
