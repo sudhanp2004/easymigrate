@@ -531,3 +531,70 @@ body {
     min-width: 104px;
   }
 }
+
+/* Transfer */
+.h-tile-accent {
+  border-color: var(--h-accent);
+  box-shadow: 0 0 0 1px var(--h-accent);
+}
+
+.h-copy {
+  position: relative;
+  margin: 0.6rem 0;
+}
+
+.h-copy .h-button {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+}
+
+.h-copy .h-code {
+  margin: 0;
+  padding-right: 5.5rem;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.h-log {
+  max-height: 22rem;
+  overflow: auto;
+  background: #0f172a;
+  color: #e2e8f0;
+  border-radius: 10px;
+  padding: 0.85rem 1rem;
+  font-size: 0.82rem;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.h-job {
+  margin-top: 1rem;
+}
+
+.h-check {
+  display: flex;
+  gap: 0.6rem;
+  align-items: flex-start;
+  margin: 1rem 0;
+}
+
+.h-check input {
+  margin-top: 0.3rem;
+}
+
+.h-spaced {
+  margin-left: 1rem;
+}
+
+.h-danger {
+  border-color: #f0c0bb;
+}
+
+.h-button-danger {
+  background: #b42318;
+}
+
+.h-button-danger:hover {
+  background: #912018;
+}

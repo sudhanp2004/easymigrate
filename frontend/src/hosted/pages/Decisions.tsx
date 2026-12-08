@@ -16,8 +16,8 @@ export function Decisions({ project }: HostedPageProps) {
       </div>
       <ResolvePage project={project} />
       {ready && (
-        <Link className="h-button" to="/app/download">
-          Next: download
+        <Link className="h-button" to="/app/finish">
+          Next: choose how to finish
         </Link>
       )}
     </section>

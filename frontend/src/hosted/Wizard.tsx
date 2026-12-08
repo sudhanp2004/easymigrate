@@ -1,10 +1,10 @@
 import type { ReactNode } from 'react'
-import { Link, NavLink, Navigate, Route, Routes, useNavigate } from 'react-router-dom'
+import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { Brand } from '../app/Brand'
 import {
   HOSTED_STEPS,
   STEP_LABELS,
-  type HostedStep,
+  type HostedPage,
   firstIncompleteStep,
   stepComplete,
   stepProblems,
@@ -12,9 +12,11 @@ import {
 import { Connect } from './pages/Connect'
 import { Decisions } from './pages/Decisions'
 import { Download } from './pages/Download'
+import { Finish } from './pages/Finish'
 import { HostedScan } from './pages/HostedScan'
 import { Report } from './pages/Report'
 import { Review } from './pages/Review'
+import { Transfer } from './pages/Transfer'
 import type { HostedPageProps, HostedState } from './types'
 import { type HostedProject, useHostedProject } from './useHostedProject'
 
@@ -52,11 +54,16 @@ function Shell({ project, children }: { project?: HostedProject; children: React
 }
 
 function Progress({ state }: { state: HostedState }) {
+  const { pathname } = useLocation()
+  const inFinish = /^\/app\/(finish|download|transfer)/.test(pathname)
   return (
     <ol className="h-progress">
       {HOSTED_STEPS.map((step, index) => (
         <li key={step} className={stepComplete(step, state) ? 'done' : ''}>
-          <NavLink to={`/app/${step}`} className={({ isActive }) => (isActive ? 'current' : '')}>
+          <NavLink
+            to={`/app/${step}`}
+            className={({ isActive }) => (isActive || (step === 'finish' && inFinish) ? 'current' : '')}
+          >
             <span className="h-step-number">{stepComplete(step, state) ? '✓' : index + 1}</span>
             {STEP_LABELS[step]}
           </NavLink>
@@ -66,7 +73,7 @@ function Progress({ state }: { state: HostedState }) {
   )
 }
 
-function Gate({ step, state, children }: { step: HostedStep; state: HostedState; children: ReactNode }) {
+function Gate({ step, state, children }: { step: HostedPage; state: HostedState; children: ReactNode }) {
   const problems = stepProblems(step, state)
   if (problems.length === 0) return <>{children}</>
   const next = firstIncompleteStep(state)
@@ -124,7 +131,7 @@ export function Wizard() {
   }
 
   const props: HostedPageProps = { project }
-  const page = (step: HostedStep, element: ReactNode) => (
+  const page = (step: HostedPage, element: ReactNode) => (
     <Gate step={step} state={state}>
       {element}
     </Gate>
@@ -140,8 +147,10 @@ export function Wizard() {
           <Route path="scan" element={page('scan', <HostedScan {...props} />)} />
           <Route path="review" element={page('review', <Review {...props} />)} />
           <Route path="decisions" element={page('decisions', <Decisions {...props} />)} />
+          <Route path="finish" element={page('finish', <Finish />)} />
           <Route path="download" element={page('download', <Download {...props} />)} />
-          <Route path="report" element={page('download', <Report />)} />
+          <Route path="transfer" element={page('transfer', <Transfer {...props} />)} />
+          <Route path="report" element={page('decisions', <Report />)} />
           <Route path="*" element={<Navigate to="/app" replace />} />
         </Routes>
       </main>

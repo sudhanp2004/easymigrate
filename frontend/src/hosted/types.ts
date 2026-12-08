@@ -29,3 +29,39 @@ export interface HostedPageProps {
     activeJob: ProjectState['active_job']
   }
 }
+
+export interface PlanView {
+  add: number
+  change: number
+  destroy: number
+  changed_or_destroyed: string[]
+  findings: { level: string; code: string; message: string; subject: string | null }[]
+  fingerprint: string | null
+  gcp_project: string | null
+  gcp_region: string | null
+  plan_text: string
+}
+
+export interface GcpConnection {
+  project: string
+  sa_email: string
+  enable_command: string
+  grant_command: string
+}
+
+export interface DestroyPreview {
+  gcp_project: string
+  addresses: string[]
+  protected: string[]
+  at: string
+}
+
+export interface TransferState {
+  enabled: boolean
+  gcp: GcpConnection | null
+  gcp_region: string | null
+  plan: PlanView | null
+  applied: boolean
+  preview: DestroyPreview | null
+  database_variables: string[]
+}

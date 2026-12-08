@@ -87,9 +87,20 @@ export function Review({ project }: HostedPageProps) {
               </ul>
             </div>
           )}
-          <Link className="h-button" to="/app/decisions">
-            Next: decisions
-          </Link>
+          <div className="h-card">
+            <h2>Just checking?</h2>
+            <p>
+              You can stop here. Nothing has been changed in AWS or created anywhere. Read the full report
+              of what moves, what changes and what can't move, or carry on to decide how each difference
+              is handled and take the result with you.
+            </p>
+            <Link className="h-button h-button-ghost" to="/app/report">
+              Read the full report
+            </Link>{' '}
+            <Link className="h-button" to="/app/decisions">
+              Next: decisions
+            </Link>
+          </div>
         </>
       )}
     </section>

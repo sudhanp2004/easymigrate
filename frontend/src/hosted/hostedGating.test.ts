@@ -29,7 +29,7 @@ describe('hosted steps', () => {
     expect(firstIncompleteStep(state(connected))).toBe('scan')
     expect(firstIncompleteStep(state(connected, ['scan']))).toBe('review')
     expect(firstIncompleteStep(state(connected, ['scan', 'analyze']))).toBe('decisions')
-    expect(firstIncompleteStep(state(connected, ['scan', 'analyze', 'resolve']))).toBe('download')
+    expect(firstIncompleteStep(state(connected, ['scan', 'analyze', 'resolve']))).toBe('finish')
   })
 
   it('blocks a step until the previous one is done', () => {
@@ -45,5 +45,14 @@ describe('hosted steps', () => {
     ])
     expect(stepProblems('download', s)).toEqual(['NET-X needs a decision'])
     expect(firstIncompleteStep(s)).toBe('decisions')
+  })
+
+  it('treats download and transfer as the same gate as finish', () => {
+    const open = state(connected, ['scan', 'analyze', 'resolve'])
+    expect(stepProblems('finish', open)).toEqual([])
+    expect(stepProblems('download', open)).toEqual([])
+    expect(stepProblems('transfer', open)).toEqual([])
+    const early = state(connected, ['scan', 'analyze'])
+    expect(stepProblems('transfer', early)).toEqual(['Go through the decisions first.'])
   })
 })
