@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import {
   Link,
   NavLink,
@@ -33,6 +33,15 @@ import type { HostedPageProps, HostedState } from './types'
 import { type Account, useAccount } from './useAccount'
 import { type HostedProject, useHostedProject } from './useHostedProject'
 
+/** What the sign-in page is sent back with, in words. Anything else (including text put in a
+ * link by someone else) gets the generic line: the page never repeats what the address says. */
+const SIGN_IN_ERRORS: Record<string, string> = {
+  cancelled: 'Sign-in was cancelled or expired. Try again.',
+  unverified: "That account has no verified email address, so it can't be used to sign in.",
+  provider: 'Could not complete sign-in with the provider. Try again.',
+}
+const SIGN_IN_ERROR_GENERIC = 'Sign-in did not complete. Try again.'
+
 function Shell({
   project,
   account,
@@ -43,8 +52,20 @@ function Shell({
   children: ReactNode
 }) {
   const navigate = useNavigate()
-  const [params] = useSearchParams()
-  const signInError = params.get('signin_error')
+  const [params, setParams] = useSearchParams()
+  const [signInError] = useState(() => {
+    const code = params.get('signin_error')
+    return code === null ? null : (SIGN_IN_ERRORS[code] ?? SIGN_IN_ERROR_GENERIC)
+  })
+  useEffect(() => {
+    // Show it once, then take it out of the address bar.
+    if (params.has('signin_error')) {
+      const next = new URLSearchParams(params)
+      next.delete('signin_error')
+      setParams(next, { replace: true })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   async function deleteData() {
     if (!project) return

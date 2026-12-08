@@ -109,7 +109,7 @@ def callback(
     )
     if error or not valid:
         audit.record(ctx, request, "login.failed", provider=provider, reason="state_or_denied")
-        failed = _back_to_site(ctx, signin_error="Sign-in was cancelled or expired. Try again.")
+        failed = _back_to_site(ctx, signin_error="cancelled")
         failed.delete_cookie(OAUTH_COOKIE, path=_OAUTH_PATH)
         return failed
     assert code is not None
@@ -117,7 +117,7 @@ def callback(
         profile = oauth.fetch_profile(ctx.settings, provider, code, verifier, ctx.http)
     except oauth.OAuthError as exc:
         audit.record(ctx, request, "login.failed", provider=provider, reason="provider")
-        failed = _back_to_site(ctx, signin_error=str(exc))
+        failed = _back_to_site(ctx, signin_error=exc.code)
         failed.delete_cookie(OAUTH_COOKIE, path=_OAUTH_PATH)
         return failed
     user = sign_in(ctx, provider, profile)

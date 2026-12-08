@@ -216,8 +216,7 @@ def test_an_unverified_email_is_refused(world):
 
     response = _finish(client)
 
-    assert "signin_error=" in response.headers["location"]
-    assert "verified+email" in response.headers["location"]
+    assert "signin_error=unverified" in response.headers["location"]
     assert "em_sess" not in client.cookies and not app.state.ctx.store._users
 
 

@@ -23,7 +23,13 @@ TIMEOUT_S = 10.0
 
 
 class OAuthError(Exception):
-    """Sign-in failed. The message is safe to show to the visitor."""
+    """Sign-in failed. `code` is what the visitor's browser is sent back with ("provider" or
+    "unverified"); the site turns it into a fixed message, so no text from here (or from a
+    crafted link) is ever shown as if it were ours."""
+
+    def __init__(self, message: str, code: str = "provider") -> None:
+        super().__init__(message)
+        self.code = code
 
 
 @dataclass(frozen=True)
@@ -173,7 +179,7 @@ def _google_profile(client: httpx.Client, headers: dict[str, str]) -> Profile:
     info = _json(client.get(_GOOGLE_USERINFO, headers=headers), "Reading your Google profile")
     email = info.get("email")
     if not (info.get("sub") and email and info.get("email_verified") is True):
-        raise OAuthError("Your Google account has no verified email address.")
+        raise OAuthError("Your Google account has no verified email address.", "unverified")
     return Profile(subject=str(info["sub"]), email=email, name=info.get("name"))
 
 
@@ -183,7 +189,7 @@ def _github_profile(client: httpx.Client, headers: dict[str, str]) -> Profile:
     verified = [e for e in emails if isinstance(e, dict) and e.get("verified") and e.get("email")]
     primary = next((e for e in verified if e.get("primary")), verified[0] if verified else None)
     if not user.get("id") or primary is None:
-        raise OAuthError("Your GitHub account has no verified email address.")
+        raise OAuthError("Your GitHub account has no verified email address.", "unverified")
     return Profile(
         subject=str(user["id"]), email=primary["email"], name=user.get("name") or user.get("login")
     )
