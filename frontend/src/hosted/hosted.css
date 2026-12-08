@@ -603,3 +603,121 @@ body {
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+/* Account */
+.h-menu {
+  position: relative;
+}
+
+.h-menu summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.h-menu summary::-webkit-details-marker {
+  display: none;
+}
+
+.h-menu-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4rem 0.8rem;
+  border: 1px solid var(--h-line);
+  border-radius: 999px;
+  background: var(--h-card);
+  color: var(--h-ink);
+  font-weight: 500;
+  max-width: 14rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.h-avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+  background: var(--h-accent);
+  color: #fff;
+  font-size: 0.8rem;
+  font-weight: 700;
+  flex: none;
+}
+
+.h-menu-list {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 0.4rem);
+  z-index: 10;
+  display: grid;
+  min-width: 14rem;
+  padding: 0.4rem;
+  background: var(--h-card);
+  border: 1px solid var(--h-line);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
+}
+
+.h-menu-list a,
+.h-menu-list button {
+  display: block;
+  padding: 0.5rem 0.7rem;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--h-ink);
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.h-menu-list a:hover,
+.h-menu-list button:hover {
+  background: var(--h-accent-soft);
+}
+
+.h-menu-note {
+  padding: 0.4rem 0.7rem;
+  color: var(--h-muted);
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+.h-menu-danger {
+  color: #b42318 !important;
+}
+
+.h-notice {
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 0.75rem 1.25rem;
+}
+
+.h-migrations {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.h-migrations li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  margin: 0;
+}
+
+.h-tag {
+  margin-left: 0.6rem;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  background: var(--h-ok-soft);
+  color: var(--h-ok);
+  font-size: 0.8rem;
+  font-weight: 600;
+}

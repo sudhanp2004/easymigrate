@@ -1,8 +1,11 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Brand } from '../app/Brand'
+import { AccountMenu } from './AccountMenu'
+import { useAccount } from './useAccount'
 
 export function SiteLayout({ children }: { children: ReactNode }) {
+  const account = useAccount()
   return (
     <div className="h-site">
       <header className="h-site-header">
@@ -12,6 +15,7 @@ export function SiteLayout({ children }: { children: ReactNode }) {
         <nav className="h-site-nav">
           <Link to="/guide">Guide</Link>
           <Link to="/privacy">Privacy</Link>
+          <AccountMenu account={account} />
           <Link to="/app" className="h-button h-button-small">
             Start free
           </Link>

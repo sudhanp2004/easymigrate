@@ -7,7 +7,6 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 
-from easymigrate.ui.jobs import JobStore
 from easymigrate.web import audit, oauth, transfer
 from easymigrate.web.accounts import (
     ACTIVE_COOKIE,
@@ -161,6 +160,8 @@ def me(request: Request, ctx: Ctx, user: OptUser) -> dict:
             "email": user.email,
             "name": user.name,
             "admin": is_admin(user, ctx.settings),
+            # What an operator puts in EASYMIGRATE_ADMIN_USERS to make this account an admin.
+            "sign_in_id": f"{user.provider}:{user.provider_subject}",
         },
         "providers": listed,
         "workspaces": [_workspace_summary(rec, current) for rec in owned],
@@ -178,20 +179,27 @@ def open_workspace(workspace_id: str, request: Request, ctx: Ctx, user: SignedIn
     return response
 
 
-def _owned_with_resources(ctx: Ctx, user_id: str) -> list[str]:
-    """Owned workspaces in which an apply may have left resources in Google Cloud."""
-    found = []
+def _owned_state(ctx: Ctx, user_id: str) -> tuple[list[str], bool]:
+    """(owned workspaces in which an apply may have left resources in Google Cloud, whether any
+    job is running). Read from the job history: it needs no archive restored, so an unreadable
+    archive can never keep someone from deleting their account."""
+    risky: list[str] = []
+    running = False
     for rec in ctx.store.workspaces_for_user(user_id):
-        project = ctx.manager.project_for(rec)
-        store: JobStore = ctx.job_store_for(rec.id, project)
-        if transfer.has_resources(store):
-            found.append(rec.ws8)
-    return found
+        jobs = ctx.store.list_jobs(limit=500, workspace_id=rec.id)
+        if transfer.history_has_resources(jobs):
+            risky.append(rec.ws8)
+        running = running or transfer.history_has_running(jobs)
+    return risky, running
 
 
 @router.delete("/api/me", status_code=204)
 def delete_account(request: Request, ctx: Ctx, user: SignedIn, force: bool = False) -> Response:
-    risky = _owned_with_resources(ctx, user.id)
+    risky, running = _owned_state(ctx, user.id)
+    if running:  # even with force: deleting under a running job strands cloud resources
+        raise HTTPException(
+            status_code=409, detail="A job is still running. Wait for it to finish, then delete."
+        )
     if risky and not force:
         raise HTTPException(
             status_code=409,

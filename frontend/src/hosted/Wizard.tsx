@@ -1,7 +1,17 @@
 import type { ReactNode } from 'react'
-import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import {
+  Link,
+  NavLink,
+  Navigate,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+  useSearchParams,
+} from 'react-router-dom'
 import { ApiError } from '../api/client'
 import { Brand } from '../app/Brand'
+import { AccountMenu } from './AccountMenu'
 import {
   HOSTED_STEPS,
   STEP_LABELS,
@@ -16,13 +26,25 @@ import { Download } from './pages/Download'
 import { Finish } from './pages/Finish'
 import { HostedScan } from './pages/HostedScan'
 import { Report } from './pages/Report'
+import { Migrations } from './pages/Migrations'
 import { Review } from './pages/Review'
 import { Transfer } from './pages/Transfer'
 import type { HostedPageProps, HostedState } from './types'
+import { type Account, useAccount } from './useAccount'
 import { type HostedProject, useHostedProject } from './useHostedProject'
 
-function Shell({ project, children }: { project?: HostedProject; children: ReactNode }) {
+function Shell({
+  project,
+  account,
+  children,
+}: {
+  project?: HostedProject
+  account: Account
+  children: ReactNode
+}) {
   const navigate = useNavigate()
+  const [params] = useSearchParams()
+  const signInError = params.get('signin_error')
 
   async function deleteData() {
     if (!project) return
@@ -58,8 +80,14 @@ function Shell({ project, children }: { project?: HostedProject; children: React
               Delete my data
             </button>
           )}
+          <AccountMenu account={account} />
         </nav>
       </header>
+      {signInError && (
+        <p className="error h-notice" role="alert">
+          {signInError}
+        </p>
+      )}
       {children}
     </div>
   )
@@ -106,15 +134,17 @@ function Gate({ step, state, children }: { step: HostedPage; state: HostedState;
 
 export function Wizard() {
   const project = useHostedProject()
+  const account = useAccount()
 
   if (project.sessionEnded) {
     return (
-      <Shell>
+      <Shell account={account}>
         <section className="h-card">
           <h1>Your session has ended</h1>
           <p>
             EasyMigrate deletes everything 7 days after your last visit, or when you delete it
-            yourself. Start again to make a new report. If you created an AWS role for the old
+            yourself. If you had signed in, sign in again (top right) to get your work back.
+            Otherwise start again to make a new report. If you created an AWS role for the old
             session, delete its <code>EasyMigrateReadOnly-…</code> stack in CloudFormation.
           </p>
           <button type="button" className="h-button" onClick={() => void project.restart()}>
@@ -128,7 +158,7 @@ export function Wizard() {
   const state = project.state
   if (!state) {
     return (
-      <Shell>
+      <Shell account={account}>
         <section className="h-card h-loading">
           {project.error ? (
             <p className="error">{project.error}</p>
@@ -150,7 +180,7 @@ export function Wizard() {
   )
 
   return (
-    <Shell project={project}>
+    <Shell project={project} account={account}>
       <Progress state={state} />
       <main className="h-main">
         <Routes>
@@ -159,9 +189,13 @@ export function Wizard() {
           <Route path="scan" element={page('scan', <HostedScan {...props} />)} />
           <Route path="review" element={page('review', <Review {...props} />)} />
           <Route path="decisions" element={page('decisions', <Decisions {...props} />)} />
-          <Route path="finish" element={page('finish', <Finish />)} />
+          <Route path="migrations" element={<Migrations account={account} />} />
+          <Route path="finish" element={page('finish', <Finish account={account} />)} />
           <Route path="download" element={page('download', <Download {...props} />)} />
-          <Route path="transfer" element={page('transfer', <Transfer {...props} />)} />
+          <Route
+            path="transfer"
+            element={page('transfer', <Transfer {...props} account={account} />)}
+          />
           <Route path="report" element={page('decisions', <Report />)} />
           <Route path="*" element={<Navigate to="/app" replace />} />
         </Routes>

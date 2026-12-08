@@ -859,3 +859,21 @@ def test_connect_checks_and_access_checks_are_rate_limited(world, monkeypatch):
     assert _connect(client).status_code == 429
     assert client.post("/api/transfer/test", headers=H).status_code == 200
     assert client.post("/api/transfer/test", headers=H).status_code == 429
+
+
+def test_a_workspace_with_a_running_job_cannot_be_deleted_even_with_force(world, tofu, monkeypatch):
+    import threading
+
+    client, _, operator, rec, project = world
+    _connect(client)
+    release = threading.Event()
+    monkeypatch.setattr(pipeline, "plan", lambda proj, **kwargs: release.wait(10))
+    job = client.post("/api/transfer/plan", headers=H, json={}).json()
+    try:
+        for url in ("/api/workspace", "/api/workspace?force=true"):
+            response = client.delete(url, headers=H)
+            assert response.status_code == 409 and "still running" in response.json()["detail"]
+        assert operator.deleted == []
+    finally:
+        release.set()
+        _wait_job(client, job["id"])

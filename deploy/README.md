@@ -74,6 +74,37 @@ is the most likely thing to run out of memory. Starter (~$7/month) removes both 
 this way loses nothing: the Terraform state is in the visitor's own bucket, so Plan then Create
 again continues.
 
+## Sign-in and accounts
+
+Visitors can use the free report without an account; moving things to Google Cloud needs one.
+Sign-in is Google and/or GitHub (OAuth); a provider appears only when both its id and secret are
+set on Render. Neither needs a review by Google or GitHub for these basic scopes.
+
+**Google:** Cloud console → APIs & Services → Credentials → Create credentials → OAuth client ID,
+type *Web application*. Authorised redirect URI:
+`https://api.easymigrate.sudhan.tech/api/auth/callback/google`. First time: set up the OAuth consent
+screen (External; scopes `openid`, `email`, `profile`). Set `EASYMIGRATE_GOOGLE_CLIENT_ID` and
+`EASYMIGRATE_GOOGLE_CLIENT_SECRET`.
+
+**GitHub:** Settings → Developer settings → OAuth Apps → New OAuth App. Homepage
+`https://easymigrate.sudhan.tech`, callback
+`https://api.easymigrate.sudhan.tech/api/auth/callback/github`. Generate a client secret. Set
+`EASYMIGRATE_GITHUB_CLIENT_ID` and `EASYMIGRATE_GITHUB_CLIENT_SECRET`.
+
+**Admins:** `EASYMIGRATE_ADMIN_USERS` (comma separated `provider:id`, e.g. `google:1234567890`)
+lists the accounts that can read `/api/admin/audit` and `/api/admin/jobs`. They are pinned to the
+provider's own id, not an email address, because an address can pass to another person. To find
+yours: sign in, open `https://api.easymigrate.sudhan.tech/api/me` in the same browser and copy
+`sign_in_id`.
+
+**Logs and traces:** every request logs one JSON line (time, request id, who, path, status, ms);
+the same request id is returned in the `X-Request-Id` header and stored on each audit event. Search
+Render's logs by `request_id`. The audit trail and job history live in Postgres
+(`audit_events`, `job_history`); there is no table for logs of job output.
+
+**Startup checks:** the server refuses to start in production if `DATABASE_URL`, the data key or an
+https origin is missing, or a setting is half-filled, and prints every problem at once.
+
 ## Operating it
 
 - Free tiers: the API sleeps after 15 minutes idle and takes up to a minute to wake (the site

@@ -1,8 +1,11 @@
 import { Link } from 'react-router-dom'
+import type { Account } from '../useAccount'
 
 /** The fork that keeps "just checking" apart from "really shifting". Nothing on the download
  * path touches Google Cloud; only the transfer path does, and only after the visitor opts in. */
-export function Finish() {
+export function Finish({ account }: { account: Account }) {
+  const signedIn = Boolean(account.state?.user)
+  const providers = account.state?.providers ?? []
   return (
     <section className="h-page">
       <h1>How do you want to finish?</h1>
@@ -34,9 +37,25 @@ export function Finish() {
             This creates real, billable resources in your Google Cloud account. Configuration only: no
             data is copied.
           </p>
-          <Link className="h-button" to="/app/transfer">
-            Move it to Google Cloud
-          </Link>
+          {signedIn || providers.length === 0 ? (
+            <Link className="h-button" to="/app/transfer">
+              Move it to Google Cloud
+            </Link>
+          ) : (
+            <>
+              <p className="h-hint">
+                Moving things needs an account, so there is always a person behind every change. Sign in and
+                your work comes with you.
+              </p>
+              <div className="h-hero-actions">
+                {providers.map((provider) => (
+                  <a key={provider.id} className="h-button" href={account.signInUrl(provider.id)}>
+                    Sign in with {provider.label} to move it
+                  </a>
+                ))}
+              </div>
+            </>
+          )}
         </div>
       </div>
     </section>

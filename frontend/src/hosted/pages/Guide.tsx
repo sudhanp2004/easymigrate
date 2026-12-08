@@ -127,8 +127,15 @@ tofu apply    # creates it after you type "yes"`}</pre>
         <h3>What do you store, and for how long?</h3>
         <p>
           Your scan results and choices, encrypted, plus the role name. Never AWS keys or passwords.
-          Everything is deleted 7 days after your last visit, or immediately when you click “Delete
-          my data”. See <Link to="/privacy">Privacy</Link>.
+          Everything is deleted 7 days after your last visit (30 days if you sign in), or immediately
+          when you click “Delete my data”. See <Link to="/privacy">Privacy</Link>.
+        </p>
+        <h3>Do I need an account?</h3>
+        <p>
+          Not for the report: scan, review, decide and download without signing in. You need to sign in
+          (with Google or GitHub) only to move things to Google Cloud, so there is always a person behind
+          every change. Signing in also keeps your migrations for 30 days and lets you come back to them
+          from any browser.
         </p>
         <h3>What does it cost?</h3>
         <p>

@@ -83,8 +83,8 @@ export function Landing() {
             AWS and access ends.
           </li>
           <li>
-            <strong>Nothing kept.</strong> Your scan is encrypted and deleted 7 days after your last
-            visit, or the moment you click “Delete my data”.
+            <strong>Nothing kept longer than needed.</strong> Your scan is encrypted and deleted 7 days
+            after your last visit (30 if you sign in), or the moment you click “Delete my data”.
           </li>
           <li>
             <strong>You decide.</strong> Downloading creates nothing. Moving it creates resources only in your

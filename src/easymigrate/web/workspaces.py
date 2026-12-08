@@ -184,6 +184,7 @@ class WorkspaceManager:
             shutil.rmtree(self.settings.data_dir / workspace_id, ignore_errors=True)
             self._notify_deleted(workspace_id)
         self.store.prune_rate_hits(now - timedelta(days=1))
+        self.store.prune_sessions(now)
         return len(stale)
 
 

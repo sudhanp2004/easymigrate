@@ -245,7 +245,10 @@ class PostgresStore:
             )
 
     def delete_user(self, user_id: str) -> None:
-        with self._connect() as conn:
+        with self._connect() as conn, conn.transaction():
+            # The history is kept for support, but no longer says whose it was.
+            conn.execute("UPDATE audit_events SET user_id = NULL WHERE user_id = %s", (user_id,))
+            conn.execute("UPDATE job_history SET user_id = NULL WHERE user_id = %s", (user_id,))
             conn.execute("DELETE FROM users WHERE id = %s", (user_id,))
 
     def create_session(

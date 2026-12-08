@@ -40,9 +40,11 @@ existing 150+ web tests must pass unchanged apart from import paths.
   `workspace.create`, `aws.connect`, `scan.start`, `gcp.connect`, `plan.start`, `apply.start`,
   `destroy.start`, `workspace.delete`, ...), when, workspace, and a small JSON detail (never
   secrets, never full role ARNs). Written by one `audit()` helper.
-- `jobs` and `job_logs` tables hold every job's record and log lines. Streaming reads them, so
-  any server instance can serve any job; history per user and an admin view come from the same
-  rows. The pipeline still writes its own files; `JobStore` mirrors them.
+- `job_history` holds every job's id, workspace, owner, stage, status, times and error, written
+  by `JobStore` as each record changes. Per-user history and the admin view read it. The job's
+  *output lines* still live in the workspace directory (the live stream reads them there), so on
+  more than one server instance a stream must reach the instance that runs the job; moving the
+  output into the database is the first step of the worker split below.
 - Admin: `GET /api/admin/audit` and `/api/admin/jobs` for emails listed in
   `EASYMIGRATE_ADMIN_EMAILS`.
 
@@ -61,7 +63,11 @@ existing 150+ web tests must pass unchanged apart from import paths.
 - A signed-in request uses the account's workspaces: the active one is `em_active` (a
   workspace id, authorised by ownership, so it needs no secret). Anonymous requests keep the
   `em_ws` secret cookie. Logging in attaches the current anonymous workspace to the account.
-- Accounts with the same verified email on both providers are the same user.
+- Accounts are **not** merged by email across providers (a security-review call: two
+  providers vouching for one address is not proof of one person once an account can administer
+  or move things). One account per provider identity.
+- Once a migration belongs to an account, its anonymous secret cookie stops working: only the
+  signed-in owner reaches it.
 - Retention: anonymous 7 days, signed-in 30 days since last activity. Deleting an account (a
   button in the account menu) deletes its sessions and workspaces, with the same
   resources-may-exist guard as "Delete my data".
@@ -71,13 +77,15 @@ existing 150+ web tests must pass unchanged apart from import paths.
 "Sign in to move it" on the Finish page and signs the visitor in without losing their work.
 
 ### Scaling path (this step) and what comes after
-Done now: stateless-per-request web layer, job records and logs in Postgres, per-job
-context rebuilt from the archive. Later (needs a second paid Render service): a worker process
-that claims `queued` jobs from the `jobs` table; the table already has the columns for it.
+Done now: the hosted code is one function per route over a shared `AppContext`, state is in
+Postgres (workspaces, accounts, sessions, audit, job history, rate limits), and any instance can
+restore any workspace from its archive. Not done, and needed before a second instance: job output
+lines in the database, and a worker process that claims `queued` jobs. Both need a second paid
+Render service; `job_history` already has the columns for a queue.
 
 ### Typing and checks
-`mypy` for `easymigrate.web` and `easymigrate.core` in CI (gradual: `ignore_missing_imports`,
-strict on the new modules). Settings are validated once at startup with clear errors.
+`mypy` for `easymigrate.web` in CI (clean; `core` has 9 older gaps, mostly in `report.py`, to close
+before it is added). Settings are validated once at startup with clear errors.
 
 ## Operator setup this needs (the visitor never sees it)
 

@@ -71,6 +71,10 @@ def create_workspace(request: Request, response: Response, ctx: Ctx, user: OptUs
 def delete_workspace(
     request: Request, rec: Ws, store: Jobs, ctx: Ctx, force: bool = False
 ) -> Response:
+    if store.active() is not None:  # even with force: it would strand a running job
+        raise HTTPException(
+            status_code=409, detail="A job is still running. Wait for it to finish, then delete."
+        )
     if transfer.has_resources(store) and not force:
         raise HTTPException(
             status_code=409,

@@ -76,7 +76,7 @@ describe('Wizard', () => {
       </MemoryRouter>,
     )
     expect(await screen.findByText(/connect your aws account/i, { selector: 'h1' })).toBeInTheDocument()
-    expect(calls.slice(0, 3)).toEqual([
+    expect(calls.filter((call) => !call.endsWith('/api/me')).slice(0, 3)).toEqual([
       'GET /api/project',
       'POST /api/workspaces',
       'GET /api/project',

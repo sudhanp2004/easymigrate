@@ -58,6 +58,7 @@ artifacts = ["src/easymigrate/ui/static/**"]
 dev = [
     "httpx>=0.27",
     "moto[ec2,resourcegroupstaggingapi,sts]>=5.0",
+    "mypy>=2.4.1",
     "pytest>=8.0",
     "ruff>=0.6",
 ]
@@ -77,3 +78,12 @@ extend-exclude = ["prototype", "docs"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
+
+[tool.mypy]
+# Gradual: the hosted app (easymigrate.web) is fully checked; `core` has a few older gaps (see
+# `uv run mypy src/easymigrate/core`) to close before it is added. Imported modules are followed
+# silently so their errors do not hide the ones in the files listed here.
+files = ["src/easymigrate/web"]
+ignore_missing_imports = true
+follow_imports = "silent"
+warn_unused_ignores = true

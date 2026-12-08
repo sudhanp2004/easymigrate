@@ -3,7 +3,9 @@ import { Link } from 'react-router-dom'
 import { ApiError, api } from '../../api/client'
 import type { JobRecord } from '../../api/types'
 import { useJobStream } from '../../api/useJobStream'
+import { SignInPrompt } from '../AccountMenu'
 import type { HostedPageProps, TransferState } from '../types'
+import type { Account } from '../useAccount'
 
 const LOG_LINES = 300
 
@@ -48,7 +50,7 @@ function JobLog({ lines, status }: { lines: string[]; status: string | null }) {
   )
 }
 
-export function Transfer({ project }: HostedPageProps) {
+export function Transfer({ project, account }: HostedPageProps & { account: Account }) {
   const [t, setT] = useState<TransferState | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [jobId, setJobId] = useState<string | null>(project.activeJob?.id ?? null)
@@ -154,6 +156,18 @@ export function Transfer({ project }: HostedPageProps) {
             Download the Terraform instead
           </Link>
         </div>
+      </section>
+    )
+  }
+
+  if (!t.signed_in) {
+    return (
+      <section className="h-page">
+        <h1>Move it to Google Cloud</h1>
+        <SignInPrompt
+          account={account}
+          reason="Moving things to Google Cloud needs an account, so there is always a person behind every change."
+        />
       </section>
     )
   }

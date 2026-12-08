@@ -7,7 +7,7 @@ services:
     region: singapore
     branch: main
     buildCommand: pip install uv && uv sync --frozen --extra web --no-dev --python "$(which python)"
-    startCommand: .venv/bin/uvicorn easymigrate.web.app:create_web_app --factory --host 0.0.0.0 --port $PORT
+    startCommand: .venv/bin/uvicorn easymigrate.web.app:create_web_app --factory --host 0.0.0.0 --port $PORT --no-access-log
     healthCheckPath: /api/health
     autoDeploy: true
     envVars:
@@ -32,3 +32,16 @@ services:
         sync: false
       - key: EASYMIGRATE_SELF_URL
         value: https://api.easymigrate.sudhan.tech
+      # Accounts. A provider shows only if both its id and secret are set. See deploy/README.md.
+      - key: EASYMIGRATE_API_ORIGIN
+        value: https://api.easymigrate.sudhan.tech
+      - key: EASYMIGRATE_GOOGLE_CLIENT_ID
+        sync: false
+      - key: EASYMIGRATE_GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: EASYMIGRATE_GITHUB_CLIENT_ID
+        sync: false
+      - key: EASYMIGRATE_GITHUB_CLIENT_SECRET
+        sync: false
+      - key: EASYMIGRATE_ADMIN_USERS
+        sync: false

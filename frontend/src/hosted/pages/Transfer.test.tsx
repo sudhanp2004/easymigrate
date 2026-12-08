@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Transfer } from './Transfer'
 import type { HostedState, TransferState } from '../types'
+import type { Account } from '../useAccount'
 
 const hosted: HostedState = {
   root: 'workspace',
@@ -18,6 +19,7 @@ const hosted: HostedState = {
 
 const base: TransferState = {
   enabled: true,
+  signed_in: true,
   gcp: null,
   gcp_region: null,
   plan: null,
@@ -65,10 +67,19 @@ function mockApi(state: TransferState, extra: (url: string, init?: RequestInit) 
   )
 }
 
-function renderTransfer() {
+const account: Account = {
+  state: { user: { id: 'u1', email: 'ada@example.com', name: 'Ada', admin: false }, providers: [], workspaces: [] },
+  signInUrl: (provider) => `https://api.example/api/auth/login/${provider}`,
+  signOut: vi.fn(),
+  openMigration: vi.fn(),
+  newMigration: vi.fn(),
+  deleteAccount: vi.fn(),
+}
+
+function renderTransfer(withAccount: Account = account) {
   return render(
     <MemoryRouter>
-      <Transfer project={{ state: hosted, refresh: vi.fn(), activeJob: null }} />
+      <Transfer project={{ state: hosted, refresh: vi.fn(), activeJob: null }} account={withAccount} />
     </MemoryRouter>,
   )
 }
@@ -231,5 +242,21 @@ describe('Transfer', () => {
     expect(screen.getByRole('button', { name: /delete everything listed/i })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /use a different project/i })).not.toBeInTheDocument()
     expect(screen.queryByText(/created in google cloud/i)).not.toBeInTheDocument()
+  })
+
+  it('asks a visitor who is not signed in to sign in, and shows no way to connect', async () => {
+    mockApi({ ...base, signed_in: false })
+    const visitor: Account = {
+      ...account,
+      state: { user: null, providers: [{ id: 'google', label: 'Google' }], workspaces: [] },
+    }
+    renderTransfer(visitor)
+
+    expect(await screen.findByText(/needs an account/i)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /continue with google/i })).toHaveAttribute(
+      'href',
+      'https://api.example/api/auth/login/google',
+    )
+    expect(screen.queryByLabelText(/google cloud project id/i)).not.toBeInTheDocument()
   })
 })

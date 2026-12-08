@@ -12,13 +12,13 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from easymigrate.core.project import Project
 from easymigrate.ui.jobs import JobStore
 
 
 @dataclass(frozen=True)
 class RouteDeps:
-    project: Callable[..., Project]
+    # A FastAPI dependency: it may return the project or yield it (and commit afterwards).
+    project: Callable[..., Any]
     jobs: Callable[..., JobStore]
     reads: list[Any] = field(default_factory=list)
     mutating: list[Any] = field(default_factory=list)

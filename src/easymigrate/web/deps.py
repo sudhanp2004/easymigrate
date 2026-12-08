@@ -32,6 +32,7 @@ SESSION_ENDED = (
     "Your session has ended. Data is deleted after 7 days without activity. Start again."
 )
 UNREADABLE = "Your saved session can no longer be read. Start again."
+OWNED_NEEDS_SIGN_IN = "This migration belongs to an account. Sign in to continue."
 
 
 def client_ip(request: Request) -> str:
@@ -114,13 +115,18 @@ def workspace(request: Request, ctx: Ctx, user: OptUser) -> WorkspaceRecord:
             request.state.workspace_id = owned.id
             return owned
     rec = ctx.manager.authenticate(request.cookies.get(COOKIE))
+    if rec is not None and rec.user_id is not None and rec.user_id != getattr(user, "id", None):
+        # Once a migration belongs to an account the anonymous cookie is no longer a key to it.
+        if user is None:
+            raise HTTPException(status_code=401, detail=OWNED_NEEDS_SIGN_IN)
+        rec = None  # a stale cookie from someone else's session: ignore it, use the user's own
     if rec is None and user is not None:
         # A returning visitor on a new browser: continue with their latest migration.
         owned_all = ctx.store.workspaces_for_user(user.id)
         if owned_all:
             request.state.workspace_id = owned_all[0].id
             return owned_all[0]
-    if rec is None or (user is not None and rec.user_id not in (None, user.id)):
+    if rec is None:
         raise HTTPException(status_code=401, detail=SESSION_ENDED)
     if user is not None and rec.user_id is None:
         rec.user_id = user.id

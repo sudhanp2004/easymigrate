@@ -12,7 +12,7 @@ import logging
 import re
 import time
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
@@ -26,6 +26,7 @@ from easymigrate.ui.routes.stages import plan_fingerprint
 from easymigrate.web import audit
 from easymigrate.web.context import AppContext
 from easymigrate.web.deps import Ctx, Jobs, OptUser, Proj, SignedIn, Ws
+from easymigrate.web.models import JobHistory
 from easymigrate.web.store import WorkspaceRecord
 from easymigrate.web.workspaces import KILLED_MARKER, WorkspaceManager
 
@@ -145,6 +146,28 @@ def has_resources(store: JobStore) -> bool:
         return False
     destroyed = store.last_succeeded("destroy")
     return destroyed is None or attempt > destroyed
+
+
+RUNNING_FRESH = timedelta(minutes=90)  # the heavy slot's lifetime: older "running" rows are dead
+
+
+def history_has_resources(jobs: list[JobHistory]) -> bool:
+    """`has_resources`, answered from the job history in the database (no archive to restore):
+    an apply was attempted and no destroy has finished successfully since."""
+    attempts = [j.started_at for j in jobs if j.stage == "apply"]
+    if not attempts:
+        return False
+    destroyed = [
+        j.finished_at
+        for j in jobs
+        if j.stage == "destroy" and j.status == "succeeded" and j.finished_at
+    ]
+    return not destroyed or max(attempts) > max(destroyed)
+
+
+def history_has_running(jobs: list[JobHistory], now: datetime | None = None) -> bool:
+    now = now or datetime.now(UTC)
+    return any(j.status == "running" and now - j.started_at < RUNNING_FRESH for j in jobs)
 
 
 def _preview(project: Project) -> dict | None:

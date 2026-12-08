@@ -46,6 +46,9 @@ def test_render_yaml_starts_web_factory():
     # Rate limits read CF-Connecting-IP; uvicorn must not rewrite the client address from the
     # spoofable X-Forwarded-For.
     assert "--proxy-headers" not in service["startCommand"]
+    # uvicorn's access log prints the whole URL, including an OAuth ?code= and &state=;
+    # the app logs its own request line, which has the path only.
+    assert "--no-access-log" in service["startCommand"]
     assert service["healthCheckPath"] == "/api/health"
     # The repo's .python-version (3.13, for local dev) must not decide Render's interpreter.
     assert '--python "$(which python)"' in service["buildCommand"]
@@ -59,6 +62,11 @@ def test_render_yaml_starts_web_factory():
         "EASYMIGRATE_GCP_OPERATOR_PROJECT",
         "EASYMIGRATE_GCP_MASTER_KEY",
         "EASYMIGRATE_SELF_URL",
+        "EASYMIGRATE_GOOGLE_CLIENT_ID",
+        "EASYMIGRATE_GOOGLE_CLIENT_SECRET",
+        "EASYMIGRATE_GITHUB_CLIENT_ID",
+        "EASYMIGRATE_GITHUB_CLIENT_SECRET",
+        "EASYMIGRATE_ADMIN_USERS",
     } <= keys
 
 

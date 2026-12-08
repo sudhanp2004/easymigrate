@@ -42,7 +42,9 @@ class WebSettings:
     api_origin: str = DEFAULT_API_ORIGIN
     google: OAuthCredentials | None = None
     github: OAuthCredentials | None = None
-    admin_emails: frozenset[str] = field(default_factory=frozenset)
+    # `provider:subject` of the accounts that may read the audit trail, e.g. google:1234.
+    # Pinned to the provider's own id, not an email: an address can pass to another person.
+    admin_users: frozenset[str] = field(default_factory=frozenset)
     session_days: int = 30
 
     @classmethod
@@ -65,10 +67,8 @@ class WebSettings:
             api_origin=env.get("EASYMIGRATE_API_ORIGIN", DEFAULT_API_ORIGIN),
             google=_credentials(env, "GOOGLE"),
             github=_credentials(env, "GITHUB"),
-            admin_emails=frozenset(
-                e.strip().lower()
-                for e in env.get("EASYMIGRATE_ADMIN_EMAILS", "").split(",")
-                if e.strip()
+            admin_users=frozenset(
+                u.strip() for u in env.get("EASYMIGRATE_ADMIN_USERS", "").split(",") if u.strip()
             ),
             dev=dev,
             data_dir=Path(

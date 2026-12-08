@@ -24,27 +24,40 @@ def token_hash(token: str) -> str:
 
 
 def sign_in(ctx: AppContext, provider: str, profile: Profile) -> User:
-    """The account for this verified profile: by the provider's own id, else by verified
-    email (the same person arriving through the other provider), else a new account."""
+    """The account for this verified profile: found by the provider's own id, else a new one.
+
+    Accounts are never merged by email. Two providers vouching for the same address is not proof
+    of one person once an account can administer or move things; someone who wants both
+    sign-ins to reach the same work signs in with the one they started with."""
     now = datetime.now(UTC)
     user = ctx.store.user_by_subject(provider, profile.subject)
     if user is None:
-        user = ctx.store.user_by_email(profile.email)
-    if user is None:
-        user = User(
-            id=secrets.token_hex(16),
-            email=profile.email,
-            name=profile.name,
-            provider=provider,
-            provider_subject=profile.subject,
-            created_at=now,
-            last_login_at=now,
-        )
-        ctx.store.create_user(user)
-        return user
+        return _create(ctx, provider, profile, now)
     user.last_login_at = now
     user.name = user.name or profile.name
+    user.email = profile.email  # the provider's current, verified address
     ctx.store.update_user(user)
+    return user
+
+
+def _create(ctx: AppContext, provider: str, profile: Profile, now: datetime) -> User:
+    user = User(
+        id=secrets.token_hex(16),
+        email=profile.email,
+        name=profile.name,
+        provider=provider,
+        provider_subject=profile.subject,
+        created_at=now,
+        last_login_at=now,
+    )
+    try:
+        ctx.store.create_user(user)
+    except Exception:  # noqa: BLE001 - the store's own unique-violation type depends on the backend
+        # Two tabs finishing the same first sign-in at once: the other one won; use its account.
+        existing = ctx.store.user_by_subject(provider, profile.subject)
+        if existing is None:
+            raise
+        return existing
     return user
 
 
@@ -90,4 +103,4 @@ def clear_account_cookies(response: Response, settings: WebSettings) -> None:
 
 
 def is_admin(user: User | None, settings: WebSettings) -> bool:
-    return user is not None and user.email.lower() in settings.admin_emails
+    return user is not None and f"{user.provider}:{user.provider_subject}" in settings.admin_users

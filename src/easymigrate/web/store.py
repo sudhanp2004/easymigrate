@@ -168,6 +168,12 @@ class MemoryStore:
         with self._lock:
             self._users.pop(user_id, None)
             self._sessions = {h: v for h, v in self._sessions.items() if v[0] != user_id}
+            for event in self._audit:
+                if event.user_id == user_id:
+                    event.user_id = None
+            for job in self._jobs.values():
+                if job.user_id == user_id:
+                    job.user_id = None
             for rec in self._records.values():
                 if rec.user_id == user_id:
                     rec.user_id = None

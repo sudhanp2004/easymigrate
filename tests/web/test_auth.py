@@ -64,7 +64,7 @@ def world(tmp_path, providers):
         tmp_path,
         google=GOOGLE,
         github=GITHUB,
-        admin_emails=frozenset({"boss@example.com"}),
+        admin_users=frozenset({"google:g-boss@example.com"}),
     )
     client, app = make_client(settings)
     app.state.ctx.http = httpx.Client(transport=httpx.MockTransport(providers))
@@ -153,6 +153,7 @@ def test_google_sign_in_creates_an_account_and_a_session(world):
         "email": "ada@example.com",
         "name": "Ada",
         "admin": False,
+        "sign_in_id": "google:g-1",
     }
     token_call = providers.requests[0]
     assert b"code_verifier" in token_call.content and b"the-code" in token_call.content
@@ -189,16 +190,16 @@ def test_github_sign_in_uses_the_primary_verified_email(world):
     assert me["user"]["email"] == "main@example.com" and me["user"]["name"] == "Ada L"
 
 
-def test_the_same_verified_email_through_the_other_provider_is_the_same_person(world):
+def test_accounts_are_never_merged_by_email(world):
     client, app, _ = world
     _sign_in_with(client, "google")
     first = client.get("/api/me").json()["user"]["id"]
     client.cookies.clear()
 
-    _sign_in_with(client, "github")
+    _sign_in_with(client, "github")  # the same verified address, a different provider
 
-    assert client.get("/api/me").json()["user"]["id"] == first
-    assert len(app.state.ctx.store._users) == 1
+    second = client.get("/api/me").json()["user"]["id"]
+    assert second != first and len(app.state.ctx.store._users) == 2
 
 
 def test_signing_in_again_does_not_create_a_second_account(world):
@@ -345,6 +346,22 @@ def test_nobody_can_open_someone_elses_migration(world):
 
     assert alice.post(f"/api/me/workspaces/{bobs}/open", headers=H).status_code == 404
     assert other.id != alice_app.state.ctx.store.user_by_email("alice@example.com").id
+
+
+def test_once_a_migration_belongs_to_an_account_its_anonymous_cookie_stops_working(world):
+    client, app, _ = world
+    start(client)
+    _sign_in_with(client)
+    client.get("/api/project")  # the migration is now the account's
+    secret = client.cookies["em_ws"]
+
+    stranger, stranger_app = make_client(app.state.ctx.settings, store=app.state.ctx.store)
+    stranger.cookies.set("em_ws", secret)  # not signed in, but holds the old secret
+
+    refused = stranger.get("/api/project")
+    assert refused.status_code == 401
+    assert refused.json()["detail"] == "This migration belongs to an account. Sign in to continue."
+    assert client.get("/api/project").status_code == 200  # the owner is unaffected
 
 
 def test_a_workspace_cookie_of_another_account_does_not_work_for_a_signed_in_stranger(world):
@@ -613,14 +630,167 @@ def test_a_complete_production_configuration_is_accepted():
             "EASYMIGRATE_CFN_TEMPLATE_URL": "https://bucket.s3.amazonaws.com/role.json",
             "EASYMIGRATE_GOOGLE_CLIENT_ID": "id",
             "EASYMIGRATE_GOOGLE_CLIENT_SECRET": "secret",
-            "EASYMIGRATE_ADMIN_EMAILS": " Boss@Example.com, ,ops@example.com ",
+            "EASYMIGRATE_ADMIN_USERS": " google:123, ,github:77 ",
         }
     )
     assert set(settings.providers) == {"google"}
-    assert settings.admin_emails == {"boss@example.com", "ops@example.com"}
+    assert settings.admin_users == {"google:123", "github:77"}
 
 
 def test_development_may_leave_out_what_only_production_needs():
     from easymigrate.web.settings import WebSettings
 
     assert WebSettings.from_env({"EASYMIGRATE_WEB_DEV": "1"}).dev is True
+
+
+def test_admin_belongs_to_the_sign_in_identity_not_to_an_email_address(world):
+    client, app, _ = world
+    # a different person who now holds boss@example.com, signing in through GitHub
+    stranger = sign_in(client, app, "boss@example.com", "New owner of the address")
+    stranger.provider, stranger.provider_subject = "github", "999"
+    app.state.ctx.store.update_user(stranger)
+    app.state.ctx.store._users[stranger.id].provider = "github"
+    app.state.ctx.store._users[stranger.id].provider_subject = "999"
+
+    assert client.get("/api/admin/audit").status_code == 403
+    assert client.get("/api/me").json()["user"]["admin"] is False
+
+
+def test_me_shows_the_id_an_operator_pins_to_make_an_admin(world):
+    client, app, _ = world
+    sign_in(client, app, "ada@example.com")
+    assert client.get("/api/me").json()["user"]["sign_in_id"] == "google:g-ada@example.com"
+
+
+def test_a_returning_login_refreshes_the_stored_email(world):
+    client, app, providers = world
+    _sign_in_with(client)
+    client.cookies.clear()
+    providers.google_profile["email"] = "ada.new@example.com"
+
+    _sign_in_with(client)
+
+    assert client.get("/api/me").json()["user"]["email"] == "ada.new@example.com"
+    assert len(app.state.ctx.store._users) == 1
+
+
+def test_two_tabs_finishing_the_same_first_sign_in_end_up_with_one_account(world, monkeypatch):
+    client, app, _ = world
+    store = app.state.ctx.store
+    real_create = store.create_user
+    calls = {"n": 0}
+
+    def losing_race(user):
+        calls["n"] += 1
+        # the other tab got there first, then ours collides on the unique (provider, subject)
+        real_create(user.__class__(**{**user.__dict__, "id": "winner"}))
+        raise RuntimeError("duplicate key value violates unique constraint")
+
+    monkeypatch.setattr(store, "create_user", losing_race)
+
+    _sign_in_with(client)
+
+    assert client.get("/api/me").json()["user"]["id"] == "winner" and calls["n"] == 1
+
+
+def test_a_stale_cookie_of_someone_elses_migration_does_not_lock_a_signed_in_user_out(world):
+    client, app, _ = world
+    start(client)
+    sign_in(client, app, "bob@example.com")
+    client.get("/api/project")  # Bob's migration
+    bobs_secret = client.cookies["em_ws"]
+
+    carol, carol_app = make_client(app.state.ctx.settings, store=app.state.ctx.store)
+    sign_in(carol, carol_app, "carol@example.com")
+    assert carol.post("/api/workspaces", headers=H).status_code == 201  # Carol has her own
+    carol.cookies.set("em_ws", bobs_secret)  # a leftover from a shared browser
+    carol.cookies.delete("em_active")
+
+    assert carol.get("/api/project").status_code == 200  # falls back to her own work
+
+
+def test_expired_sessions_are_swept_by_the_hourly_clean_up(world):
+    from datetime import UTC, datetime, timedelta
+
+    client, app, _ = world
+    ctx = app.state.ctx
+    user = sign_in(client, app, "ada@example.com")
+    ctx.store.create_session(
+        "expired", user.id, datetime.now(UTC), datetime.now(UTC) - timedelta(days=1)
+    )
+    assert "expired" in ctx.store._sessions
+
+    ctx.manager.cleanup()
+
+    assert "expired" not in ctx.store._sessions
+
+
+def test_deleting_an_account_keeps_the_history_but_not_whose_it_was(world):
+    client, app, _ = world
+    start(client)
+    _sign_in_with(client)
+    client.get("/api/project")
+    store = app.state.ctx.store
+    user_id = client.get("/api/me").json()["user"]["id"]
+    assert any(e.user_id == user_id for e in store.list_audit())
+
+    assert client.delete("/api/me", headers=H).status_code == 204
+
+    assert not any(e.user_id == user_id for e in store.list_audit())
+    assert any(e.event == "account.delete" for e in store.list_audit())  # the record stays
+
+
+def test_an_unreadable_archive_cannot_stop_someone_deleting_their_account(world):
+    client, app, _ = world
+    start(client)
+    _sign_in_with(client)
+    client.get("/api/project")
+    store = app.state.ctx.store
+    (rec,) = store.workspaces_for_user(client.get("/api/me").json()["user"]["id"])
+    store.save_archive(rec.id, b"not a valid archive")
+    import shutil
+
+    shutil.rmtree(app.state.ctx.settings.data_dir / rec.id)  # force a restore, which would fail
+
+    assert client.delete("/api/me", headers=H).status_code == 204
+
+
+def _running_job(app, rec, minutes_ago: int = 1):
+    from datetime import UTC, datetime, timedelta
+
+    from easymigrate.web.models import JobHistory
+
+    app.state.ctx.store.upsert_job(
+        JobHistory(
+            "j-run",
+            rec.id,
+            rec.user_id,
+            "apply",
+            "running",
+            datetime.now(UTC) - timedelta(minutes=minutes_ago),
+        )
+    )
+
+
+def test_an_account_with_a_running_job_cannot_be_deleted_even_with_force(world):
+    client, app, _ = world
+    start(client)
+    _sign_in_with(client)
+    client.get("/api/project")
+    (rec,) = app.state.ctx.store.workspaces_for_user(client.get("/api/me").json()["user"]["id"])
+    _running_job(app, rec)
+
+    for url in ("/api/me", "/api/me?force=true"):
+        response = client.delete(url, headers=H)
+        assert response.status_code == 409 and "still running" in response.json()["detail"]
+    assert app.state.ctx.store.by_id(rec.id) is not None
+
+
+def test_a_job_row_that_has_said_running_for_hours_is_not_a_running_job(world):
+    client, app, _ = world
+    start(client)
+    _sign_in_with(client)
+    client.get("/api/project")
+    (rec,) = app.state.ctx.store.workspaces_for_user(client.get("/api/me").json()["user"]["id"])
+    _running_job(app, rec, minutes_ago=300)  # the server died mid-job long ago
+    assert client.delete("/api/me?force=true", headers=H).status_code == 204
