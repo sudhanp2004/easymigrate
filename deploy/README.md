@@ -1,15 +1,19 @@
-# Deploying the hosted EasyMigrate (easymigrate.sudhan.tech)
+# Deploying the hosted EasyMigrate
 
 The hosted version is the read-only free report: visitors connect AWS through a role they
 create, scan, review and download the GCP Terraform. Design:
 `docs/superpowers/specs/2026-10-28-hosted-report-design.md`.
 
 ```
-easymigrate.sudhan.tech      Vercel   frontend/ built with `npm run build:hosted`
-api.easymigrate.sudhan.tech  Render   render.yaml (FastAPI: easymigrate.web)
-database                     Neon     Postgres; workspaces + encrypted project archives
-role template                S3       deploy/aws/easymigrate-readonly-role.json
+easymigrate-api.onrender.com  Render   render.yaml: FastAPI (easymigrate.web) serving the built
+                                       web app (frontend/dist) from the same address
+database                      Neon     Postgres; workspaces + encrypted project archives
+role template                 S3       deploy/aws/easymigrate-readonly-role.json
 ```
+
+Site and API share one address so session cookies are first-party (Safari and Firefox drop
+cookies sent across sites). The address carries a service name only; a custom domain can be added
+later in Render (Settings, Custom Domains) by changing the three https values below.
 
 ## One-time setup
 
@@ -30,14 +34,11 @@ role template                S3       deploy/aws/easymigrate-readonly-role.json
    Changing it makes every stored workspace unreadable (visitors start again).
 5. **Render.** New → Blueprint → this repository. Fill the `sync: false` variables:
    `DATABASE_URL`, `EASYMIGRATE_DATA_KEY`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
-   `EASYMIGRATE_CFN_TEMPLATE_URL`. Then Settings → Custom Domains → `api.easymigrate.sudhan.tech`.
-6. **Vercel.** Add New → Project → this repository, Root Directory `frontend`, framework
-   Vite (build settings come from `frontend/vercel.json`). Then Settings → Domains →
-   `easymigrate.sudhan.tech`.
-7. **DNS** for `sudhan.tech`: `easymigrate` CNAME → the target Vercel shows;
-   `api.easymigrate` CNAME → the target Render shows. Both issue HTTPS certificates.
+   `EASYMIGRATE_CFN_TEMPLATE_URL`. The build also builds the web app, and
+   `EASYMIGRATE_STATIC_DIR=frontend/dist` makes the API serve it. `EASYMIGRATE_WEB_ORIGIN`,
+   `EASYMIGRATE_API_ORIGIN` and `EASYMIGRATE_SELF_URL` are all the service's own address.
 
-Pushing to `main` redeploys both.
+Pushing to `main` redeploys.
 
 ## Transfer to Google Cloud (phase 2)
 
@@ -82,19 +83,19 @@ set on Render. Neither needs a review by Google or GitHub for these basic scopes
 
 **Google:** Cloud console → APIs & Services → Credentials → Create credentials → OAuth client ID,
 type *Web application*. Authorised redirect URI:
-`https://api.easymigrate.sudhan.tech/api/auth/callback/google`. First time: set up the OAuth consent
+`https://easymigrate-api.onrender.com/api/auth/callback/google`. First time: set up the OAuth consent
 screen (External; scopes `openid`, `email`, `profile`). Set `EASYMIGRATE_GOOGLE_CLIENT_ID` and
 `EASYMIGRATE_GOOGLE_CLIENT_SECRET`.
 
 **GitHub:** Settings → Developer settings → OAuth Apps → New OAuth App. Homepage
-`https://easymigrate.sudhan.tech`, callback
-`https://api.easymigrate.sudhan.tech/api/auth/callback/github`. Generate a client secret. Set
+`https://easymigrate-api.onrender.com`, callback
+`https://easymigrate-api.onrender.com/api/auth/callback/github`. Generate a client secret. Set
 `EASYMIGRATE_GITHUB_CLIENT_ID` and `EASYMIGRATE_GITHUB_CLIENT_SECRET`.
 
 **Admins:** `EASYMIGRATE_ADMIN_USERS` (comma separated `provider:id`, e.g. `google:1234567890`)
 lists the accounts that can read `/api/admin/audit` and `/api/admin/jobs`. They are pinned to the
 provider's own id, not an email address, because an address can pass to another person. To find
-yours: sign in, open `https://api.easymigrate.sudhan.tech/api/me` in the same browser and copy
+yours: sign in, open `https://easymigrate-api.onrender.com/api/me` in the same browser and copy
 `sign_in_id`.
 
 **Logs and traces:** every request logs one JSON line (time, request id, who, path, status, ms);
@@ -117,9 +118,9 @@ https origin is missing, or a setting is half-filled, and prints every problem a
 ## Seeing how the site is used
 
 Everything is in the database already (tables `users`, `audit_events`, `job_history`). An admin
-(see above) can open `https://easymigrate.sudhan.tech/admin` for visitors per day, how far people
+(see above) can open `https://easymigrate-api.onrender.com/admin` for visitors per day, how far people
 get (visited, connected AWS, scanned, downloaded, connected Google Cloud, moved things), where
 visitors came from (the linking site, or `?utm_source=` / `?ref=` on a link you post), which
 services get scanned, and every account. The same numbers are at `/api/admin/stats?days=30`.
-Tag links you post, e.g. `https://easymigrate.sudhan.tech/?utm_source=reddit-r-aws`.
+Tag links you post, e.g. `https://easymigrate-api.onrender.com/?utm_source=reddit-r-aws`.
 For anything else, query Postgres directly, e.g. `select event, count(*) from audit_events group by 1`.
