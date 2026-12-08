@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import urllib.request
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -27,6 +28,7 @@ log = logging.getLogger("easymigrate.web")
 HEADER = "X-EasyMigrate"
 MAX_BODY_BYTES = 64 * 1024
 CLEANUP_EVERY_S = 3600
+KEEPALIVE_EVERY_S = 600
 _SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 _SECURITY_HEADERS = {
     "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
@@ -36,8 +38,16 @@ _SECURITY_HEADERS = {
 }
 
 
+def _ping(url: str) -> None:
+    with urllib.request.urlopen(url, timeout=20) as response:  # noqa: S310 - our own https URL
+        response.read()
+
+
 def create_web_app(
-    settings: WebSettings | None = None, store: Store | None = None, source: Any = None
+    settings: WebSettings | None = None,
+    store: Store | None = None,
+    source: Any = None,
+    operator: Any = None,
 ) -> FastAPI:
     settings = settings or WebSettings.from_env()
     if store is None:
@@ -49,6 +59,11 @@ def create_web_app(
     source = source if source is not None else registry.source_for("aws")
     manager = WorkspaceManager(store, settings)
     slots = routes.ScanSlots(settings.max_concurrent_scans)
+    heavy = routes.ScanSlots(1, routes.HEAVY_SLOT_TTL)
+    if operator is None and settings.gcp_master_key and settings.gcp_operator_project:
+        operator = registry.gcp_operator(settings.gcp_master_key, settings.gcp_operator_project)
+    if operator is not None:
+        manager.on_delete = operator.delete_service_account
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -62,17 +77,32 @@ def create_web_app(
                     log.exception("workspace cleanup failed")
                 await asyncio.sleep(CLEANUP_EVERY_S)
 
-        task = asyncio.create_task(cleanup_forever())
+        async def keep_awake_forever() -> None:
+            # Render's free tier sleeps after 15 minutes without inbound traffic; a request to
+            # our own public address counts as inbound traffic.
+            url = f"{settings.self_url.rstrip('/')}/api/health"
+            while True:
+                await asyncio.sleep(KEEPALIVE_EVERY_S)
+                try:
+                    await asyncio.to_thread(_ping, url)
+                except Exception:  # noqa: BLE001 - best effort; the next ping retries
+                    log.warning("keep-awake ping failed")
+
+        tasks = [asyncio.create_task(cleanup_forever())]
+        if settings.self_url:
+            tasks.append(asyncio.create_task(keep_awake_forever()))
         try:
             yield
         finally:
-            task.cancel()
+            for task in tasks:
+                task.cancel()
 
     app = FastAPI(
         title="EasyMigrate", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
     )
     app.state.manager = manager
     app.state.slots = slots
+    app.state.heavy = heavy
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
@@ -126,5 +156,13 @@ def create_web_app(
     async def _request_validation_error(_request: Request, exc: RequestValidationError):
         return JSONResponse(status_code=422, content={"detail": _sanitized_errors(exc.errors())})
 
-    routes.register(app, manager=manager, settings=settings, source=source, slots=slots)
+    routes.register(
+        app,
+        manager=manager,
+        settings=settings,
+        source=source,
+        slots=slots,
+        operator=operator,
+        heavy=heavy,
+    )
     return app

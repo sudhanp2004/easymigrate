@@ -151,6 +151,15 @@ class JobStore:
         threading.Thread(target=run, daemon=True).start()
         return record
 
+    def last_succeeded(self, stage: str) -> datetime | None:
+        """When the latest successful job of `stage` finished, or None."""
+        times = [
+            r.finished_at
+            for r in self._all_records()
+            if r.stage == stage and r.status == "succeeded" and r.finished_at
+        ]
+        return max(times, default=None)
+
     def mark_failed(self, job_id: str, error: str) -> JobRecord:
         """Turn a finished record into a failed one (the hosted app, when a scan's result
         could not be kept)."""

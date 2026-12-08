@@ -20,6 +20,7 @@ from easymigrate.plugins.loadbalancing import LoadBalancingPlugin
 from easymigrate.plugins.network import NetworkPlugin
 from easymigrate.plugins.storage import StoragePlugin
 from easymigrate.providers.aws import source as aws_source
+from easymigrate.providers.gcp import access as gcp_access
 from easymigrate.providers.gcp import boilerplate, state_bucket
 from easymigrate.providers.gcp import services as gcp_services
 
@@ -102,33 +103,89 @@ class GcpTarget(Protocol):
 
 
 class _GcpTarget:
+    """`credentials` None means Application Default Credentials (the CLI); the hosted app
+    passes its per-session account's credentials."""
+
+    def __init__(self, credentials: Any = None) -> None:
+        self.credentials = credentials
+        # Passed on only when set, so the CLI path calls the providers exactly as before.
+        self._kw: dict[str, Any] = {} if credentials is None else {"credentials": credentials}
+
     def credentials_ok(self) -> bool:
+        if self.credentials is not None:
+            return True
         return state_bucket.credentials_ok()
 
     def ensure_bucket(
         self, gcp_project: str, name: str, region: str, confirm: Callable[[str], bool]
     ) -> bool:
-        return state_bucket.ensure_bucket(gcp_project, name, region, confirm)
+        return state_bucket.ensure_bucket(gcp_project, name, region, confirm, **self._kw)
 
     def services_enabled(self, gcp_project: str, required: set[str]) -> set[str] | None:
         try:
-            enabled = gcp_services.enabled_services(gcp_project)
+            enabled = gcp_services.enabled_services(gcp_project, **self._kw)
         except gcp_services.ServiceUsageCheckFailed:
             return None
         return required - enabled
 
     def quota_headroom(self, gcp_project: str, metric: str) -> int | None:
-        return gcp_services.quota_headroom(gcp_project, metric)
+        return gcp_services.quota_headroom(gcp_project, metric, **self._kw)
 
     def remove_peering(self, gcp_project: str, network: str, peering: str) -> None:
-        gcp_services.remove_peering(gcp_project, network, peering)
+        gcp_services.remove_peering(gcp_project, network, peering, **self._kw)
 
     def delete_bucket(self, gcp_project: str, name: str) -> bool:
-        return state_bucket.delete_bucket(gcp_project, name)
+        return state_bucket.delete_bucket(gcp_project, name, **self._kw)
 
 
-def gcp_target() -> GcpTarget:
-    return _GcpTarget()
+def gcp_target(credentials: Any = None) -> GcpTarget:
+    return _GcpTarget(credentials)
+
+
+# --- hosted access (see providers/gcp/access.py) -----------------------------------------
+
+GcpAccessError = gcp_access.GcpAccessError
+
+
+class HostedGcpSession:
+    """What the hosted app needs for one workspace's job against one GCP project."""
+
+    def __init__(self, session: gcp_access.GcpSession) -> None:
+        self._session = session
+        self.email = session.email
+        self.target: GcpTarget = _GcpTarget(session.credentials)
+
+    def tofu_env(self, plugin_dir: Path) -> dict[str, str]:
+        return self._session.tofu_env(plugin_dir)
+
+    def missing_roles(self, services: set[str]) -> list[str]:
+        return self._session.missing_roles(services)
+
+
+class GcpOperator:
+    def __init__(self, operator: gcp_access.Operator) -> None:
+        self._operator = operator
+
+    def ensure_service_account(self, ws8: str) -> str:
+        return self._operator.ensure_service_account(ws8)
+
+    def delete_service_account(self, ws8: str) -> None:
+        self._operator.delete_service_account(ws8)
+
+    def session(self, ws8: str, gcp_project: str) -> HostedGcpSession:
+        return HostedGcpSession(self._operator.session(ws8, gcp_project))
+
+
+def gcp_operator(master_key_json: str, operator_project: str) -> GcpOperator:
+    return GcpOperator(gcp_access.Operator(master_key_json, operator_project))
+
+
+def roles_for(services: set[str]) -> list[str]:
+    return gcp_access.roles_for(services)
+
+
+def services_to_enable(services: set[str]) -> list[str]:
+    return gcp_access.services_to_enable(services)
 
 
 def ensure_tofu(cache_dir: Path | None = None) -> Path:
@@ -137,8 +194,16 @@ def ensure_tofu(cache_dir: Path | None = None) -> Path:
     return tofu_engine.ensure_tofu(cache_dir)
 
 
-def new_tofu(binary: Path, workdir: Path) -> tofu_engine.Tofu:
-    return tofu_engine.Tofu(binary, workdir)
+def new_tofu(
+    binary: Path, workdir: Path, extra_env: dict[str, str] | None = None
+) -> tofu_engine.Tofu:
+    """`extra_env`, when given, is the tofu subprocess's whole environment (nothing else is
+    inherited); the CLI passes none and keeps the user's own."""
+    return tofu_engine.Tofu(binary, workdir, env=extra_env)
+
+
+def stale_lock_id(error: str) -> str | None:
+    return tofu_engine.stale_lock_id(error)
 
 
 def generate_boilerplate_tf(gcp_project: str, gcp_region: str, version: str) -> dict[str, str]:

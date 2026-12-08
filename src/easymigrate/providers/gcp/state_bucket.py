@@ -45,10 +45,12 @@ def ensure_bucket(
     confirm: Callable[[str], bool],
     *,
     client: storage.Client | None = None,
+    credentials=None,
 ) -> bool:
     """Ensure the state bucket exists, prompting `confirm(name)` to create it if missing.
     Returns False if the user declined; True if the bucket exists or was just created."""
-    client = client if client is not None else storage.Client(project=gcp_project)
+    if client is None:
+        client = storage.Client(project=gcp_project, credentials=credentials)
     if bucket_exists(client, name):
         return True
     if not confirm(name):
@@ -57,9 +59,12 @@ def ensure_bucket(
     return True
 
 
-def delete_bucket(gcp_project: str, name: str, *, client: storage.Client | None = None) -> bool:
+def delete_bucket(
+    gcp_project: str, name: str, *, client: storage.Client | None = None, credentials=None
+) -> bool:
     """Delete the state bucket and every object version in it. False if it did not exist."""
-    client = client if client is not None else storage.Client(project=gcp_project)
+    if client is None:
+        client = storage.Client(project=gcp_project, credentials=credentials)
     if not bucket_exists(client, name):
         return False
     bucket = client.bucket(name)

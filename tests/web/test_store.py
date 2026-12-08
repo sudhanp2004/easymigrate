@@ -29,8 +29,15 @@ def test_create_lookup_update(store):
     assert store.by_secret_hash("nope") is None
 
     rec.region, rec.role_arn, rec.account_id = "ap-south-1", "arn:r", "123456789012"
+    rec.gcp_project, rec.gcp_sa, rec.gcp_region = "my-proj-1", "em-aaaaaaaa@op", "asia-south1"
     store.update(rec)
-    assert store.by_secret_hash("h1").account_id == "123456789012"
+    got = store.by_secret_hash("h1")
+    assert got.account_id == "123456789012"
+    assert (got.gcp_project, got.gcp_sa, got.gcp_region) == (
+        "my-proj-1",
+        "em-aaaaaaaa@op",
+        "asia-south1",
+    )
 
 
 def test_archive_round_trip_and_delete_cascades(store):

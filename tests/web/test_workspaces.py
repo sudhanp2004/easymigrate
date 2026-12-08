@@ -144,3 +144,66 @@ def test_failed_restore_never_wipes_the_archive(settings, tmp_path):
     assert not (settings.data_dir / rec.id).exists()
     wrong.commit(rec)  # nothing local: must not store an empty archive
     assert store.load_archive(rec.id) == good
+
+
+def test_archive_leaves_out_the_terraform_cache(manager):
+    rec, _ = manager.create(now=T0)
+    project = manager.project_for(rec)
+    cache = project.terraform_dir / ".terraform" / "providers"
+    cache.mkdir(parents=True)
+    (cache / "big.bin").write_text("x")
+    (project.terraform_dir / ".terraform.lock.hcl").write_text("lock")
+    manager.commit(rec)
+    shutil.rmtree(project.root)
+
+    restored = manager.project_for(rec)
+
+    assert not (restored.terraform_dir / ".terraform").exists()
+    assert (restored.terraform_dir / ".terraform.lock.hcl").read_text() == "lock"
+
+
+def _running_job(project, stage):
+    project.jobs_dir.mkdir(parents=True, exist_ok=True)
+    record = {
+        "id": f"j-{stage}",
+        "stage": stage,
+        "status": "running",
+        "started_at": T0.isoformat(),
+        "finished_at": None,
+        "error": None,
+        "pid": 1,
+    }
+    (project.jobs_dir / f"j-{stage}.json").write_text(json.dumps(record))
+
+
+@pytest.mark.parametrize(("stage", "marked"), [("apply", True), ("destroy", True), ("scan", False)])
+def test_killed_heavy_job_leaves_a_marker_for_the_lock_release(manager, stage, marked):
+    rec, _ = manager.create(now=T0)
+    project = manager.project_for(rec)
+    _running_job(project, stage)
+    manager.commit(rec)
+    shutil.rmtree(project.root)
+
+    restored = manager.project_for(rec)
+
+    assert (restored.dir / "killed_job").exists() is marked
+
+
+def test_deleting_a_workspace_tells_the_hook(manager):
+    seen = []
+    manager.on_delete = seen.append
+    rec, _ = manager.create(now=T0)
+    stale, _ = manager.create(now=T0)
+    manager.delete(rec)
+    manager.cleanup(now=T0 + timedelta(days=8))
+    assert seen == [rec.id[:8], stale.id[:8]]
+
+
+def test_a_failing_delete_hook_does_not_stop_deletion(manager):
+    def boom(_ws8):
+        raise RuntimeError("google is down")
+
+    manager.on_delete = boom
+    rec, _ = manager.create(now=T0)
+    manager.delete(rec)
+    assert manager.store.by_secret_hash(rec.secret_hash) is None

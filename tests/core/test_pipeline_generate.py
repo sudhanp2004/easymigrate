@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 
 import pytest
@@ -103,3 +104,49 @@ def test_generate_lists_password_variables(tmp_path, monkeypatch):
     summary = generate(project, gcp_project="p-123456")
 
     assert summary.password_variables == ["db_pw"]
+
+
+def test_gcp_services_needed_follows_the_decided_migration(tmp_path):
+    from easymigrate.core.pipeline import gcp_services_needed
+
+    project = _project_ready_to_plan(tmp_path)
+    assert gcp_services_needed(project) == set()  # networking only: no extra APIs
+
+
+def test_gcp_services_needed_waits_for_decisions(tmp_path):
+    from easymigrate.core.pipeline import gcp_services_needed
+
+    project = Project(tmp_path)
+    with mock_aws():
+        ec2 = registry.source_for("aws").connect(region="ap-south-1").client("ec2")
+        ec2.create_network_acl(VpcId=ec2.create_vpc(CidrBlock="10.0.0.0/16")["Vpc"]["VpcId"])
+        scan(project, region="ap-south-1")
+    run_analyze(project)
+    with pytest.raises(NotReady):
+        gcp_services_needed(project)
+
+
+def test_destroy_placeholders_only_when_the_password_file_is_missing(tmp_path, monkeypatch):
+    from easymigrate.core.pipeline import ensure_password_placeholders
+
+    project = _project_ready_to_plan(tmp_path)
+    generate(project, gcp_project="p-123456")
+    monkeypatch.setattr(
+        registry, "database_password_variables", lambda doc: {"database_instance:db": "db_pw"}
+    )
+
+    assert ensure_password_placeholders(project) is True
+    assert list(json.loads(project.secrets_path.read_text())) == ["db_pw"]
+
+    project.write_secrets({"db_pw": "the-real-one"})
+    assert ensure_password_placeholders(project) is False
+    assert json.loads(project.secrets_path.read_text()) == {"db_pw": "the-real-one"}
+
+
+def test_no_placeholders_without_databases(tmp_path):
+    from easymigrate.core.pipeline import ensure_password_placeholders
+
+    project = _project_ready_to_plan(tmp_path)
+    generate(project, gcp_project="p-123456")
+    assert ensure_password_placeholders(project) is False
+    assert not project.secrets_path.exists()

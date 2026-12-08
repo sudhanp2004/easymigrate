@@ -264,3 +264,19 @@ class Tofu:
         args = ["apply", "-auto-approve", "-no-color", "-input=false"]
         args += [f"-target={target}" for target in targets]
         self._run_streaming(args, stream)
+
+    def force_unlock(self, lock_id: str) -> None:
+        """Release a state lock a killed run left behind (the hosted app, after a restart)."""
+        self._run(["force-unlock", "-force", lock_id])
+
+
+def stale_lock_id(error: str) -> str | None:
+    """The lock ID in OpenTofu's "Error acquiring the state lock" message, if that is what
+    `error` is."""
+    if "Error acquiring the state lock" not in error:
+        return None
+    for line in error.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("ID:"):
+            return stripped.removeprefix("ID:").strip() or None
+    return None

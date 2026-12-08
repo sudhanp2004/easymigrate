@@ -796,6 +796,47 @@ def plan(
     )
 
 
+def state_bucket_name(gcp_project: str) -> str:
+    return f"{gcp_project}{_STATE_BUCKET_SUFFIX}"
+
+
+def gcp_services_needed(project: Project) -> set[str]:
+    """The extra Google Cloud APIs (Cloud SQL, private services access, GKE) the decided
+    migration needs. Raises NotReady while decisions are incomplete."""
+    differences = load_differences(project)
+    rules: tuple[DifferenceRule, ...] = catalogue()
+    decisions = (
+        from_yaml(project.decisions_path.read_text(encoding="utf-8"))
+        if project.decisions_path.exists()
+        else None
+    )
+    problems = readiness_problems(decisions, differences, rules)
+    if problems:
+        raise NotReady(problems)
+    assert decisions is not None
+    ir_doc = project.read_ir(project.ir_path, produced_by="analyze")
+    return _required_gcp_services(resolve_ir(ir_doc, differences, decisions, rules).document)
+
+
+def ensure_password_placeholders(project: Project) -> bool:
+    """`destroy` still evaluates the configuration, and a database password variable has no
+    default. If the real password file is gone (the hosted app deletes it after apply), write
+    placeholder values: destroying a database never reads its password. Returns True when
+    placeholders were written."""
+    if project.secrets_path.exists() or not project.resolved_ir_path.exists():
+        return False
+    resolved = project.read_ir(project.resolved_ir_path, produced_by="plan")
+    variables = registry.database_password_variables(resolved)
+    if not variables:
+        return False
+    project.write_secrets({name: "destroy-placeholder-Aa1!" for name in variables.values()})
+    return True
+
+
+def load_plan_summary(project: Project) -> PlanSummary:
+    return _plan_summary_from_disk(project)
+
+
 def _plan_summary_from_disk(project: Project) -> PlanSummary:
     data = json.loads(project.plan_summary_path.read_text(encoding="utf-8"))
     superseded_raw = (

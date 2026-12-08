@@ -20,6 +20,9 @@ class WorkspaceRecord:
     account_id: str | None
     created_at: datetime
     last_active_at: datetime
+    gcp_project: str | None = None
+    gcp_sa: str | None = None
+    gcp_region: str | None = None
 
     @property
     def ws8(self) -> str:
@@ -108,8 +111,14 @@ CREATE TABLE IF NOT EXISTS workspaces (
     role_arn text,
     account_id text,
     created_at timestamptz NOT NULL,
-    last_active_at timestamptz NOT NULL
+    last_active_at timestamptz NOT NULL,
+    gcp_project text,
+    gcp_sa text,
+    gcp_region text
 );
+ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS gcp_project text;
+ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS gcp_sa text;
+ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS gcp_region text;
 CREATE TABLE IF NOT EXISTS archives (
     workspace_id text PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
     data bytea NOT NULL,
@@ -119,7 +128,10 @@ CREATE TABLE IF NOT EXISTS rate_hits (key text NOT NULL, at timestamptz NOT NULL
 CREATE INDEX IF NOT EXISTS rate_hits_key_at ON rate_hits (key, at);
 """
 
-_COLUMNS = "id, secret_hash, external_id, region, role_arn, account_id, created_at, last_active_at"
+_COLUMNS = (
+    "id, secret_hash, external_id, region, role_arn, account_id, created_at, "
+    "last_active_at, gcp_project, gcp_sa, gcp_region"
+)
 
 
 class PostgresStore:
@@ -144,7 +156,7 @@ class PostgresStore:
     def create(self, rec: WorkspaceRecord) -> None:
         with self._connect() as conn:
             conn.execute(
-                f"INSERT INTO workspaces ({_COLUMNS}) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                f"INSERT INTO workspaces ({_COLUMNS}) VALUES ({', '.join(['%s'] * 11)})",
                 (
                     rec.id,
                     rec.secret_hash,
@@ -154,6 +166,9 @@ class PostgresStore:
                     rec.account_id,
                     rec.created_at,
                     rec.last_active_at,
+                    rec.gcp_project,
+                    rec.gcp_sa,
+                    rec.gcp_region,
                 ),
             )
 
@@ -168,8 +183,17 @@ class PostgresStore:
         with self._connect() as conn:
             conn.execute(
                 "UPDATE workspaces SET region = %s, role_arn = %s, account_id = %s, "
-                "last_active_at = %s WHERE id = %s",
-                (rec.region, rec.role_arn, rec.account_id, rec.last_active_at, rec.id),
+                "last_active_at = %s, gcp_project = %s, gcp_sa = %s, gcp_region = %s WHERE id = %s",
+                (
+                    rec.region,
+                    rec.role_arn,
+                    rec.account_id,
+                    rec.last_active_at,
+                    rec.gcp_project,
+                    rec.gcp_sa,
+                    rec.gcp_region,
+                    rec.id,
+                ),
             )
 
     def delete(self, workspace_id: str) -> None:

@@ -31,8 +31,10 @@ class FakeSource:
         return connection.account_id
 
 
-def make_client(settings, source=None, store=None):
-    app = create_web_app(settings, store=store or MemoryStore(), source=source or FakeSource())
+def make_client(settings, source=None, store=None, operator=None):
+    app = create_web_app(
+        settings, store=store or MemoryStore(), source=source or FakeSource(), operator=operator
+    )
     return TestClient(app, base_url=BASE, raise_server_exceptions=False), app
 
 

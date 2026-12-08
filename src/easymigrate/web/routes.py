@@ -25,9 +25,11 @@ from easymigrate.ui.routes import jobs as job_routes
 from easymigrate.ui.routes import review as review_routes
 from easymigrate.ui.routes.deps import RouteDeps
 from easymigrate.ui.state import ProjectState, project_state
+from easymigrate.web import transfer
 from easymigrate.web.download import build_zip
 from easymigrate.web.settings import WebSettings
 from easymigrate.web.store import WorkspaceRecord
+from easymigrate.web.transfer import GCP_PROJECT, GCP_REGION
 from easymigrate.web.workspaces import RETENTION, WorkspaceManager, WorkspaceUnreadable
 
 COOKIE = "em_ws"
@@ -36,10 +38,9 @@ SESSION_ENDED = (
     "Your session has ended. Data is deleted after 7 days without activity. Start again."
 )
 ROLE_ARN = re.compile(r"^arn:aws:iam::\d{12}:role/[\w+=,.@/-]{1,128}$")
-GCP_PROJECT = re.compile(r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$")
-GCP_REGION = re.compile(r"^[a-z]+-[a-z]+\d{1,2}$")
 DEFAULT_GCP_PROJECT = "my-gcp-project"
 SLOT_TTL = timedelta(minutes=20)
+HEAVY_SLOT_TTL = timedelta(minutes=90)
 SITE_SESSIONS_PER_HOUR = 300
 UNREADABLE = "Your saved session can no longer be read. Start again."
 log = logging.getLogger("easymigrate.web")
@@ -63,15 +64,16 @@ class ScanSlots:
     """At most `limit` scans at once on this instance. A slot older than 20 minutes counts
     as free: a thread stuck in an AWS call cannot be killed, but it must not block everyone."""
 
-    def __init__(self, limit: int) -> None:
+    def __init__(self, limit: int, ttl: timedelta = SLOT_TTL) -> None:
         self.limit = limit
+        self.ttl = ttl
         self._held: dict[str, datetime] = {}
         self._lock = threading.Lock()
 
     def acquire(self, key: str, now: datetime | None = None) -> bool:
         now = now or datetime.now(UTC)
         with self._lock:
-            self._held = {k: t for k, t in self._held.items() if now - t < SLOT_TTL}
+            self._held = {k: t for k, t in self._held.items() if now - t < self.ttl}
             if key not in self._held and len(self._held) >= self.limit:
                 return False
             self._held[key] = now
@@ -137,6 +139,8 @@ def register(
     settings: WebSettings,
     source: Any,
     slots: ScanSlots,
+    operator: Any = None,
+    heavy: ScanSlots | None = None,
 ) -> None:
     job_stores: dict[str, JobStore] = {}
     job_stores_lock = threading.Lock()
@@ -172,6 +176,23 @@ def register(
     review_routes.register(app, deps)
     job_routes.register(app, deps)
 
+    def forget_jobs(workspace_id: str) -> None:
+        with job_stores_lock:
+            job_stores.pop(workspace_id, None)
+
+    transfer.register(
+        app,
+        transfer.Context(
+            manager=manager,
+            operator=operator,
+            heavy=heavy or ScanSlots(1, HEAVY_SLOT_TTL),
+            workspace=workspace,
+            project=project,
+            jobs=jobs,
+            forget_jobs=forget_jobs,
+        ),
+    )
+
     @app.get("/api/health")
     def health() -> dict:
         return {"ok": True}
@@ -195,8 +216,7 @@ def register(
     @app.delete("/api/workspace", status_code=204)
     def delete_workspace(rec: Ws) -> Response:
         manager.delete(rec)
-        with job_stores_lock:
-            job_stores.pop(rec.id, None)
+        forget_jobs(rec.id)
         response = Response(status_code=204)
         response.delete_cookie(
             COOKIE, path="/", secure=not settings.dev, httponly=True, samesite="lax"

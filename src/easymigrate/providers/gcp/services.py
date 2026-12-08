@@ -14,6 +14,14 @@ _LIST_URL = "https://serviceusage.googleapis.com/v1/projects/{project}/services"
 _PAGE_SIZE = 200
 
 
+def _session(credentials: Any = None) -> Any:
+    """An authorized session: `credentials` when given (the hosted app's per-session account),
+    else Application Default Credentials."""
+    if credentials is None:
+        credentials, _ = google.auth.default()
+    return AuthorizedSession(credentials)
+
+
 class ServiceUsageCheckFailed(Exception):
     """The Service Usage API could not be queried (e.g. no permission to read it, or a
     network error). Callers treat this as "the check could not run", not "the API is
@@ -21,12 +29,11 @@ class ServiceUsageCheckFailed(Exception):
     read permission."""
 
 
-def enabled_services(gcp_project: str, *, session: Any = None) -> set[str]:
+def enabled_services(gcp_project: str, *, session: Any = None, credentials: Any = None) -> set[str]:
     """Every API enabled on `gcp_project`, via serviceusage.services.list filtered to
     state ENABLED, following pagination to the end."""
     if session is None:
-        credentials, _ = google.auth.default()
-        session = AuthorizedSession(credentials)
+        session = _session(credentials)
 
     enabled: set[str] = set()
     params: dict[str, Any] = {"filter": "state:ENABLED", "pageSize": _PAGE_SIZE}
@@ -55,14 +62,15 @@ def enabled_services(gcp_project: str, *, session: Any = None) -> set[str]:
 _PROJECT_URL = "https://compute.googleapis.com/compute/v1/projects/{project}"
 
 
-def quota_headroom(gcp_project: str, metric: str, *, session: Any = None) -> int | None:
+def quota_headroom(
+    gcp_project: str, metric: str, *, session: Any = None, credentials: Any = None
+) -> int | None:
     """How many more of `metric` (a Compute Engine project quota, e.g. SECURITY_POLICIES) the
     project can create, or None when the quota could not be read. New projects often have a
     Cloud Armor limit of zero (live run, 2026-09-22)."""
     try:
         if session is None:
-            credentials, _ = google.auth.default()
-            session = AuthorizedSession(credentials)
+            session = _session(credentials)
         response = session.get(_PROJECT_URL.format(project=gcp_project))
         if response.status_code != 200:
             return None
@@ -86,6 +94,7 @@ def remove_peering(
     session: Any = None,
     sleep: Any = time.sleep,
     timeout: float = 300,
+    credentials: Any = None,
 ) -> None:
     """Delete VPC peering `peering` from `network` and wait for it to finish.
 
@@ -94,8 +103,7 @@ def remove_peering(
     removing the peering from our side works at once (live teardowns, 2026-09-16 onwards).
     A peering that is already gone counts as removed."""
     if session is None:
-        credentials, _ = google.auth.default()
-        session = AuthorizedSession(credentials)
+        session = _session(credentials)
     url = _NETWORK_URL.format(project=gcp_project, network=network) + "/removePeering"
     response = session.post(url, json={"name": peering})
     if response.status_code == 404 or (
