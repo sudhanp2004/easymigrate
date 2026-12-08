@@ -1,0 +1,98 @@
+# Accounts, traceability and a cleaner hosted backend (2026-12-08)
+
+Direction from Sudhan: reduce technical debt; make the hosted app more scalable, manageable and
+traceable; add user login. The free report stays open to anyone without an account.
+
+## What changes for people
+
+- **Without signing in:** exactly today's report flow (connect AWS, scan, review, decide,
+  download). Work is kept 7 days in this browser.
+- **Signing in** (Google or GitHub): their work is kept for 30 days of inactivity, they see a
+  **My migrations** list and can have several, and they can come back from any browser.
+- **Moving things to Google Cloud needs a signed-in account.** Reason: a person is then
+  accountable for every apply and destroy, and anonymous visitors can no longer create
+  service accounts in the operator project.
+- Signing in while a report is in progress keeps it: the anonymous workspace is attached to the
+  account.
+
+## Debt found in the audit (what this work removes)
+
+- The hosted API is three giant closure-based `register()` functions (complexity 60, 38, 26),
+  which need the no-`__future__` workaround and can only be tested through the whole app.
+- No type checking; logging in 4 files; 43 broad `except Exception`; job state and logs live
+  only in a local directory, so a second server instance would show 404 for another's job.
+- Settings are read in several places with no startup validation.
+
+## Design
+
+### Backend structure
+`easymigrate.web` becomes: `context.py` (an `AppContext` holding manager, settings, slots,
+operator, store), `deps.py` (module-level FastAPI dependencies reading `request.app.state.ctx`),
+and routers `api_workspace.py`, `api_aws.py`, `api_scan.py`, `api_download.py`, `transfer.py`,
+`api_auth.py`, `api_admin.py`; one function per route. No behaviour change in this step: the
+existing 150+ web tests must pass unchanged apart from import paths.
+
+### Traceability
+- Structured JSON logs (one object per line: time, level, event, request_id, user_id,
+  workspace id prefix) from one `logging_setup.py`; the request id is also returned in an
+  `X-Request-Id` header and in error bodies the visitor sees.
+- `audit_events` table: who (user id or anonymous workspace), what (`login`, `logout`,
+  `workspace.create`, `aws.connect`, `scan.start`, `gcp.connect`, `plan.start`, `apply.start`,
+  `destroy.start`, `workspace.delete`, ...), when, workspace, and a small JSON detail (never
+  secrets, never full role ARNs). Written by one `audit()` helper.
+- `jobs` and `job_logs` tables hold every job's record and log lines. Streaming reads them, so
+  any server instance can serve any job; history per user and an admin view come from the same
+  rows. The pipeline still writes its own files; `JobStore` mirrors them.
+- Admin: `GET /api/admin/audit` and `/api/admin/jobs` for emails listed in
+  `EASYMIGRATE_ADMIN_EMAILS`.
+
+### Accounts
+- Tables `users` (id, email, name, provider, provider_subject, created_at, last_login_at,
+  unique on provider+subject) and `sessions` (token hash, user id, expires_at 30 days,
+  created_at, user agent hash). `workspaces.user_id` nullable.
+- OAuth 2.0 authorisation-code flow written directly against Google and GitHub with `httpx`,
+  no auth framework. Routes: `GET /api/auth/providers`, `GET /api/auth/login/{provider}`
+  (redirect), `GET /api/auth/callback/{provider}`, `POST /api/auth/logout`, `GET /api/me`.
+- State: a random value plus the provider, signed (HMAC with a key derived from the data key)
+  and also stored in a short-lived host-only cookie; the callback requires both to match.
+  Redirect after login goes only to the configured site origin.
+- Session cookie `em_sess`: `HttpOnly; Secure; SameSite=Lax`, host-only on the API, 30 days,
+  stored hashed. Mutating routes still need the `X-EasyMigrate` header.
+- A signed-in request uses the account's workspaces: the active one is `em_active` (a
+  workspace id, authorised by ownership, so it needs no secret). Anonymous requests keep the
+  `em_ws` secret cookie. Logging in attaches the current anonymous workspace to the account.
+- Accounts with the same verified email on both providers are the same user.
+- Retention: anonymous 7 days, signed-in 30 days since last activity. Deleting an account (a
+  button in the account menu) deletes its sessions and workspaces, with the same
+  resources-may-exist guard as "Delete my data".
+
+### Gating
+`/api/transfer/*` requires a session; everything else works anonymously. The frontend shows
+"Sign in to move it" on the Finish page and signs the visitor in without losing their work.
+
+### Scaling path (this step) and what comes after
+Done now: stateless-per-request web layer, job records and logs in Postgres, per-job
+context rebuilt from the archive. Later (needs a second paid Render service): a worker process
+that claims `queued` jobs from the `jobs` table; the table already has the columns for it.
+
+### Typing and checks
+`mypy` for `easymigrate.web` and `easymigrate.core` in CI (gradual: `ignore_missing_imports`,
+strict on the new modules). Settings are validated once at startup with clear errors.
+
+## Operator setup this needs (the visitor never sees it)
+
+- Google: an OAuth client (type Web) with redirect
+  `https://api.easymigrate.sudhan.tech/api/auth/callback/google`. Scopes `openid email profile`
+  only, which need no Google verification review.
+- GitHub: an OAuth App with callback
+  `https://api.easymigrate.sudhan.tech/api/auth/callback/github`, scope `user:email`.
+- Env: `EASYMIGRATE_GOOGLE_CLIENT_ID/_SECRET`, `EASYMIGRATE_GITHUB_CLIENT_ID/_SECRET`,
+  `EASYMIGRATE_ADMIN_EMAILS`. A provider without credentials simply does not show.
+
+## Calls made (Sudhan to check)
+
+1. Google and GitHub sign-in first; an emailed sign-in link later (it needs an email service).
+2. Report stays anonymous; Google Cloud transfer needs an account.
+3. 30-day retention for signed-in work (7 for anonymous).
+4. No auth library: two providers, one flow, kept small and tested with fake providers.
+5. Worker split deferred; the data model is ready for it.
