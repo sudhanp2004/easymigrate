@@ -358,8 +358,9 @@ export function Transfer({ project }: HostedPageProps) {
           </button>
           {showLog && jobStage === 'apply' && <JobLog lines={lines} status={status} error={jobError} />}
           <p className="h-hint">
-            If this is interrupted (the server restarts, or a step fails), nothing is lost: make the plan
-            again and create again; it picks up where it stopped.
+            If this is interrupted (the server restarts, or a step fails), make the plan again and create
+            again; it picks up where it stopped. If it says something already exists, delete that one
+            resource in the Google Cloud console first.
           </p>
         </div>
       )}

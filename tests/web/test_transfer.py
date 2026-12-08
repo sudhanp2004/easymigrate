@@ -486,3 +486,79 @@ def test_settings_read_the_transfer_variables():
         "{}",
         "https://api.example",
     )
+
+
+def _failing(message: str):
+    def fail(proj, **kwargs):
+        raise TofuError(message)
+
+    return fail
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Error: googleapi: Error 409: The resource 'x/instances/vm' already exists, alreadyExists",
+        "Error: subnet is already being used by 'x/instances/vm', resourceInUseByAnotherResource",
+    ],
+)
+def test_a_resource_outside_the_record_gets_a_plain_explanation(world, tofu, monkeypatch, message):
+    client, _, _, _, project = world
+    _connect(client)
+    _planned(project)
+    fingerprint = client.get("/api/transfer").json()["plan"]["fingerprint"]
+    monkeypatch.setattr(
+        pipeline,
+        "apply",
+        _failing(message + "\nstate is safe in the bucket; re-run `easymigrate plan` then `apply`"),
+    )
+
+    job = client.post("/api/transfer/apply", headers=H, json={"plan_fingerprint": fingerprint})
+
+    error = _wait_job(client, job.json()["id"])["error"]
+    assert "lost connection" in error and "Delete that one resource" in error
+    assert "easymigrate" not in error.replace("EasyMigrate", "")  # no command-line advice
+
+
+def test_other_failures_keep_their_text_without_command_line_advice(world, tofu, monkeypatch):
+    client, _, _, _, project = world
+    _connect(client)
+    _planned(project)
+    fingerprint = client.get("/api/transfer").json()["plan"]["fingerprint"]
+    monkeypatch.setattr(
+        pipeline,
+        "apply",
+        _failing(
+            "Error: quota exceeded\n"
+            "state is safe in the bucket; re-run `easymigrate plan` then `apply`"
+        ),
+    )
+
+    job = client.post("/api/transfer/apply", headers=H, json={"plan_fingerprint": fingerprint})
+
+    error = _wait_job(client, job.json()["id"])["error"]
+    assert error.startswith("Error: quota exceeded")
+    assert "lost connection" not in error
+    assert "`easymigrate" not in error
+    assert error.endswith("Make the plan again, then create again.")
+
+
+def test_a_failed_destroy_says_how_to_continue(world, tofu, monkeypatch):
+    client, _, _, _, project = world
+    _connect(client)
+    monkeypatch.setattr(pipeline, "ensure_password_placeholders", lambda proj: False)
+    monkeypatch.setattr(
+        pipeline,
+        "destroy",
+        _failing(
+            "Error: resourceInUseByAnotherResource\n"
+            "fix the error above and re-run `easymigrate destroy`"
+        ),
+    )
+
+    job = client.post("/api/transfer/destroy", headers=H, json={"addresses": ["a.b"]})
+
+    error = _wait_job(client, job.json()["id"])["error"]
+    assert "Delete that one resource" in error
+    assert "`easymigrate" not in error
+    assert error.endswith("Then press Delete again.")

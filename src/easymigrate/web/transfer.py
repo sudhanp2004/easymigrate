@@ -129,6 +129,26 @@ def _preview(project: Project) -> dict | None:
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
 
 
+_ORPHAN_HINT = (
+    "If this follows a lost connection, a resource may exist in Google Cloud that EasyMigrate has "
+    "no record of. Delete that one resource in the Google Cloud console."
+)
+_ORPHAN_MARKERS = ("resourceInUseByAnotherResource", "alreadyExists", "already exists")
+_CLI_ADVICE = re.compile(r"^.*`easymigrate [a-z ]+`.*$\n?", re.MULTILINE)
+
+
+def _in_plain_words(exc: EasyMigrateError, next_step: str) -> EasyMigrateError:
+    """The pipeline's errors end with command-line advice; the site says the same in words,
+    and explains the one failure a lost connection can cause (a resource created but never
+    recorded, which then blocks a retry or a delete)."""
+    text = _CLI_ADVICE.sub("", str(exc)).rstrip()
+    if any(marker in text for marker in _ORPHAN_MARKERS):
+        text += f"\n\n{_ORPHAN_HINT} {next_step}"
+    else:
+        text += f"\n\n{next_step}"
+    return EasyMigrateError(text)
+
+
 def _with_unlock(project: Project, tofu: Any, run: Callable[[], Any]) -> Any:
     """Run `run`; if a killed earlier job left the state lock behind (the restore marked one
     killed), release that lock once and run again."""
@@ -349,7 +369,10 @@ def register(app: FastAPI, ctx: Context) -> None:
                 tofu.init(backend_config={"bucket": bucket, "prefix": "easymigrate"})
                 pipeline.apply(project, confirm=lambda _summary: True, stream=stream, tofu=tofu)
 
-            _with_unlock(project, tofu, run)
+            try:
+                _with_unlock(project, tofu, run)
+            except EasyMigrateError as exc:
+                raise _in_plain_words(exc, "Make the plan again, then create again.") from exc
             # The passwords were only needed to apply the saved plan.
             project.secrets_path.unlink(missing_ok=True)
 
@@ -410,19 +433,24 @@ def register(app: FastAPI, ctx: Context) -> None:
                 return True
 
             pipeline.ensure_password_placeholders(project)
-            _with_unlock(
-                project,
-                tofu,
-                lambda: pipeline.destroy(
+            try:
+                _with_unlock(
                     project,
-                    confirm=confirm,
-                    stream=stream,
-                    remove_protection=body.remove_protection,
-                    delete_state_bucket=body.delete_state_bucket,
-                    tofu=tofu,
-                    gcp=session.target,
-                ),
-            )
+                    tofu,
+                    lambda: pipeline.destroy(
+                        project,
+                        confirm=confirm,
+                        stream=stream,
+                        remove_protection=body.remove_protection,
+                        delete_state_bucket=body.delete_state_bucket,
+                        tofu=tofu,
+                        gcp=session.target,
+                    ),
+                )
+            except Declined:
+                raise
+            except EasyMigrateError as exc:
+                raise _in_plain_words(exc, "Then press Delete again.") from exc
             project.secrets_path.unlink(missing_ok=True)
             (project.dir / PREVIEW_FILE).unlink(missing_ok=True)
 
