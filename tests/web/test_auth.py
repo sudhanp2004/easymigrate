@@ -389,24 +389,6 @@ def test_the_free_report_needs_no_account(world):
     assert client.post("/api/download", headers=H, json={}).status_code == 200
 
 
-def test_moving_things_to_google_cloud_needs_an_account(world):
-    client, app, _ = world
-    _ready(client, app)
-
-    for path, body in [
-        ("/api/transfer/connect", {"gcp_project": "my-proj-1"}),
-        ("/api/transfer/test", None),
-        ("/api/transfer/plan", {}),
-        ("/api/transfer/apply", {"plan_fingerprint": "x"}),
-        ("/api/transfer/inspect", None),
-        ("/api/transfer/destroy", {"addresses": ["a.b"]}),
-        ("/api/transfer/disconnect", None),
-    ]:
-        response = client.post(path, headers=H, json=body)
-        assert response.status_code == 403, (path, response.text)
-        assert response.json()["detail"] == "Sign in to move things to Google Cloud."
-
-
 def test_the_transfer_page_can_tell_whether_you_are_signed_in(world):
     client, app, _ = world
     _ready(client, app)

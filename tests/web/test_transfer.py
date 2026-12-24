@@ -877,3 +877,16 @@ def test_a_workspace_with_a_running_job_cannot_be_deleted_even_with_force(world,
     finally:
         release.set()
         _wait_job(client, job["id"])
+
+
+def test_a_visitor_without_an_account_can_connect_and_disconnect(settings):
+    operator = FakeOperator()
+    client, app = make_client(settings, operator=operator)
+    _ready(client, app)  # never signed in
+
+    connected = _connect(client)
+    assert connected.status_code == 200, connected.text
+    assert connected.json()["gcp"]["project"] == "my-proj-1"
+    assert client.post("/api/transfer/disconnect", headers=H).status_code == 200
+    events = {e.event: e for e in app.state.ctx.store.list_audit(20)}
+    assert events["gcp.connect"].user_id is None  # recorded, with no account

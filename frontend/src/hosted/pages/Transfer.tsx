@@ -3,7 +3,6 @@ import { Link } from 'react-router-dom'
 import { ApiError, api } from '../../api/client'
 import type { JobRecord } from '../../api/types'
 import { useJobStream } from '../../api/useJobStream'
-import { SignInPrompt } from '../AccountMenu'
 import type { HostedPageProps, TransferState } from '../types'
 import type { Account } from '../useAccount'
 
@@ -160,18 +159,6 @@ export function Transfer({ project, account }: HostedPageProps & { account: Acco
     )
   }
 
-  if (!t.signed_in) {
-    return (
-      <section className="h-page">
-        <h1>Move it to Google Cloud</h1>
-        <SignInPrompt
-          account={account}
-          reason="Moving things to Google Cloud needs an account, so there is always a person behind every change."
-        />
-      </section>
-    )
-  }
-
   const connected = t.gcp !== null
   const plan = t.plan
   const defaultRegion = t.gcp_region ?? project.state?.suggested_gcp_region ?? ''
@@ -190,6 +177,13 @@ export function Transfer({ project, account }: HostedPageProps & { account: Acco
         Nothing is created until you press <strong>Create</strong> in step 3, and you can undo it all in
         step 4.
       </p>
+      {!t.signed_in && connected && (
+        <p className="h-hint">
+          You are not signed in, so the <strong>Delete</strong> button works only from this browser, and
+          your session is kept 7 days after your last visit. Keep this browser's data until you have
+          tried it out, or sign in (top right) to keep it 30 days and open it from anywhere.
+        </p>
+      )}
       {error && <p className="error">{error}</p>}
       {status === 'failed' && jobError && (
         <div className="h-card h-danger" role="alert">

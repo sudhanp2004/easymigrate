@@ -244,7 +244,7 @@ describe('Transfer', () => {
     expect(screen.queryByText(/created in google cloud/i)).not.toBeInTheDocument()
   })
 
-  it('asks a visitor who is not signed in to sign in, and shows no way to connect', async () => {
+  it('lets a visitor who is not signed in connect, and tells them how long it is kept', async () => {
     mockApi({ ...base, signed_in: false })
     const visitor: Account = {
       ...account,
@@ -252,11 +252,7 @@ describe('Transfer', () => {
     }
     renderTransfer(visitor)
 
-    expect(await screen.findByText(/needs an account/i)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /continue with google/i })).toHaveAttribute(
-      'href',
-      'https://api.example/api/auth/login/google',
-    )
-    expect(screen.queryByLabelText(/google cloud project id/i)).not.toBeInTheDocument()
+    expect(await screen.findByLabelText(/google cloud project id/i)).toBeInTheDocument()
+    expect(screen.queryByText(/needs an account/i)).not.toBeInTheDocument()
   })
 })

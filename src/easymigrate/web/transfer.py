@@ -25,7 +25,7 @@ from easymigrate.ui.jobs import JobAlreadyRunning, JobRecord, JobStore
 from easymigrate.ui.routes.stages import plan_fingerprint
 from easymigrate.web import audit
 from easymigrate.web.context import AppContext
-from easymigrate.web.deps import Ctx, Jobs, OptUser, Proj, SignedIn, Ws
+from easymigrate.web.deps import Ctx, Jobs, OptUser, Proj, Ws
 from easymigrate.web.models import JobHistory
 from easymigrate.web.store import WorkspaceRecord
 from easymigrate.web.workspaces import KILLED_MARKER, WorkspaceManager
@@ -343,7 +343,7 @@ def get_transfer(rec: Ws, project: Proj, store: Jobs, ctx: Ctx, user: OptUser) -
 def connect(
     body: ConnectRequest,
     request: Request,
-    user: SignedIn,
+    user: OptUser,
     rec: Ws,
     project: Proj,
     store: Jobs,
@@ -381,7 +381,7 @@ def connect(
 
 
 @router.post("/api/transfer/test")
-def test_access(user: SignedIn, rec: Ws, project: Proj, ctx: Ctx) -> dict:
+def test_access(user: OptUser, rec: Ws, project: Proj, ctx: Ctx) -> dict:
     operator = _need_operator(ctx)
     gcp_project = _need_connected(rec)
     if not ctx.store.hit(f"gcp-test:{rec.id}", 86400, TESTS_PER_DAY):
@@ -396,7 +396,7 @@ def test_access(user: SignedIn, rec: Ws, project: Proj, ctx: Ctx) -> dict:
 
 @router.post("/api/transfer/disconnect")
 def disconnect(
-    request: Request, user: SignedIn, rec: Ws, project: Proj, store: Jobs, ctx: Ctx
+    request: Request, user: OptUser, rec: Ws, project: Proj, store: Jobs, ctx: Ctx
 ) -> dict:
     operator = _need_operator(ctx)
     if store.active() is not None:
@@ -423,7 +423,7 @@ def disconnect(
 def start_plan(
     body: PlanRequest,
     request: Request,
-    user: SignedIn,
+    user: OptUser,
     rec: Ws,
     project: Proj,
     store: Jobs,
@@ -468,7 +468,7 @@ def start_plan(
 def start_apply(
     body: ApplyRequest,
     request: Request,
-    user: SignedIn,
+    user: OptUser,
     rec: Ws,
     project: Proj,
     store: Jobs,
@@ -520,7 +520,7 @@ def start_apply(
 
 @router.post("/api/transfer/inspect", status_code=202)
 def start_inspect(
-    request: Request, user: SignedIn, rec: Ws, project: Proj, store: Jobs, ctx: Ctx
+    request: Request, user: OptUser, rec: Ws, project: Proj, store: Jobs, ctx: Ctx
 ) -> JobRecord:
     """Read what is in the Terraform state, for the destroy confirmation."""
     if not ctx.store.hit(f"inspect:{rec.id}", 86400, INSPECTS_PER_DAY):
@@ -568,7 +568,7 @@ def start_inspect(
 def start_destroy(
     body: DestroyRequest,
     request: Request,
-    user: SignedIn,
+    user: OptUser,
     rec: Ws,
     project: Proj,
     store: Jobs,

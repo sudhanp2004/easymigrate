@@ -82,15 +82,14 @@ describe('Finish', () => {
     expect(screen.getByRole('link', { name: /download/i })).toHaveAttribute('href', '/app/download')
   })
 
-  it('asks a visitor to sign in before moving things, and keeps their work', () => {
+  it('lets a visitor move things without signing in', () => {
     render(
       <MemoryRouter>
         <Finish account={accountWith({ user: null, providers, workspaces: [] })} />
       </MemoryRouter>,
     )
-    expect(screen.queryByRole('link', { name: /move it to google cloud/i })).not.toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /sign in with google to move it/i })).toBeInTheDocument()
-    expect(screen.getByText(/your work comes with you/i)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /move it to google cloud/i })).toHaveAttribute('href', '/app/transfer')
+    expect(screen.queryByRole('link', { name: /sign in with google to move it/i })).not.toBeInTheDocument()
   })
 
   it('goes straight to moving it for someone signed in', () => {

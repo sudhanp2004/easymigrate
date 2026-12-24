@@ -132,10 +132,9 @@ tofu apply    # creates it after you type "yes"`}</pre>
         </p>
         <h3>Do I need an account?</h3>
         <p>
-          Not for the report: scan, review, decide and download without signing in. You need to sign in
-          (with Google or GitHub) only to move things to Google Cloud, so there is always a person behind
-          every change. Signing in also keeps your migrations for 30 days and lets you come back to them
-          from any browser.
+          No. Scan, review, decide, download and even move things to Google Cloud without signing in. An
+          account (Google or GitHub) is optional: it keeps your migrations for 30 days instead of 7 and
+          lets you come back to them, and use the Delete button, from any browser.
         </p>
         <h3>What does it cost?</h3>
         <p>

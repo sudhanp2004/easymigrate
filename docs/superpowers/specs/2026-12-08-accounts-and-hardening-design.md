@@ -100,7 +100,7 @@ before it is added). Settings are validated once at startup with clear errors.
 ## Calls made (Sudhan to check)
 
 1. Google and GitHub sign-in first; an emailed sign-in link later (it needs an email service).
-2. Report stays anonymous; Google Cloud transfer needs an account.
+2. Report stays anonymous. Google Cloud transfer first needed an account; changed 2026-12-24: it is open to anyone, an account only adds 30-day retention and access from any browser.
 3. 30-day retention for signed-in work (7 for anonymous).
 4. No auth library: two providers, one flow, kept small and tested with fake providers.
 5. Worker split deferred; the data model is ready for it.
