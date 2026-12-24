@@ -56,6 +56,8 @@ class AppService(IntentObject):
     schedule: str | None = None
     env_vars: list[EnvVar] = Field(default_factory=list)
     custom_domains: list[str] = Field(default_factory=list)
+    # Addresses allowed in; empty when anyone is.
+    ip_allow_list: list[str] = Field(default_factory=list)
     suspended: bool = False
 
     def references(self) -> list[str]:

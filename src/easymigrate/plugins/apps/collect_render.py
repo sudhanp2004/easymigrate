@@ -44,6 +44,9 @@ def _service(raw: dict[str, Any]) -> dict[str, Any]:
     out |= {"details": _pick(details, _DETAIL_FIELDS)}
     out["commands"] = _pick(details.get("envSpecificDetails") or {}, _COMMAND_FIELDS)
     out["ports"] = [_pick(port, ("port", "protocol")) for port in details.get("openPorts") or []]
+    out["allowed_ips"] = [
+        rule["cidrBlock"] for rule in details.get("ipAllowList") or [] if rule.get("cidrBlock")
+    ]
     out["disk"] = _pick(details.get("disk") or {}, ("sizeGB", "mountPath"))
     scaling = details.get("autoscaling") or {}
     if scaling.get("enabled"):

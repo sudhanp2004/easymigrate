@@ -1024,6 +1024,16 @@ On Render, services in one workspace call a private service by its short name. C
 | `internal_only` | Only from inside your network | the address answers only inside your Google Cloud network; you must route the callers' traffic through that network | medium |  |  |
 | `manual` | Handle manually | nothing is generated for it | low | yes |  |
 
+### Only certain addresses may reach it today (`APP-IP-ALLOWLIST`)
+
+On Render this is limited to a list of IP addresses. Cloud Run and Cloud Storage cannot do that by themselves; it takes a load balancer with Cloud Armor in front, which EasyMigrate does not create yet.
+
+| Strategy | Title | Effect | Risk | Manual | Default |
+|---|---|---|---|---|---|
+| `closed` | Keep it closed to the public | it is created, but nobody outside your project can open it until you allow it | low |  | yes |
+| `open` | Open it to everyone | the address list is dropped and anyone on the internet can reach it | high |  |  |
+| `manual` | Handle manually | nothing is generated for it | low | yes |  |
+
 ### The pre-deploy command does not run by itself (`APP-PRE-DEPLOY`)
 
 Render runs this command before each release, usually for database migrations. Cloud Run has no such step; run it yourself, or in your deploy pipeline, before the new version takes traffic.

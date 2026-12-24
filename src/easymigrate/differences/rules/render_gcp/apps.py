@@ -294,6 +294,41 @@ class AppPrivate(RenderRule):
         return {"private": strategy_id}
 
 
+class AppIpAllowList(RenderRule):
+    id = "APP-IP-ALLOWLIST"
+    title = "Only certain addresses may reach it today"
+    impact = (
+        "On Render this is limited to a list of IP addresses. Cloud Run and Cloud Storage cannot "
+        "do that by themselves; it takes a load balancer with Cloud Armor in front, which "
+        "EasyMigrate does not create yet."
+    )
+    strategies = (
+        Strategy(
+            id="closed",
+            title="Keep it closed to the public",
+            effect="it is created, but nobody outside your project can open it until you allow it",
+            risk="low",
+        ),
+        Strategy(
+            id="open",
+            title="Open it to everyone",
+            effect="the address list is dropped and anyone on the internet can reach it",
+            risk="high",
+        ),
+        MANUAL,
+    )
+    default = "closed"
+
+    def subjects(self, ir):
+        return [s for s in _services(ir) if s.app_type in ("web", "static") and s.ip_allow_list]
+
+    def context(self, obj):
+        return {"allowed": obj.ip_allow_list}
+
+    def hints(self, obj, diff, strategy_id):
+        return {"closed": strategy_id == "closed"}
+
+
 class AppPreDeploy(RenderRule):
     id = "APP-PRE-DEPLOY"
     title = "The pre-deploy command does not run by itself"

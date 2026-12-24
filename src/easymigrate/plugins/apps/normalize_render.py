@@ -166,8 +166,14 @@ def _service(
             if e["key"] != "PORT"  # Cloud Run sets it to the container port itself
         ],
         custom_domains=raw.get("domains") or [],
+        ip_allow_list=_restricted_to(raw.get("allowed_ips") or []),
         suspended=raw.get("suspended") == "suspended",
     )
+
+
+def _restricted_to(cidrs: list[str]) -> list[str]:
+    """The allow-list, or nothing when it lets everyone in."""
+    return [] if {"0.0.0.0/0", "::/0"} & set(cidrs) else sorted(cidrs)
 
 
 def _other_regions(objects: list[IntentObject], ctx: NormalizeContext) -> None:

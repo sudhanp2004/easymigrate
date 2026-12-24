@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import shlex
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import quote
@@ -202,16 +203,17 @@ def _image(out: _Out, service: AppService, name: str) -> str | Ref:
 def _build_steps(out: _Out, service: AppService, name: str) -> None:
     """The commands that build this service's image, for the README."""
     target = f"{out.ctx.region}-docker.pkg.dev/{out.ctx.project}/apps/{name}:latest"
-    lines = [f"# {service.name}"]
+    lines = [f"# {_one_line(service.name)}"]
     where = service.repo or "the service's repository"
     branch = f", branch {service.branch}" if service.branch else ""
     folder = f", folder {service.root_dir}" if service.root_dir else ""
-    lines.append(f"# in a checkout of {where}{branch}{folder}")
+    lines.append(_one_line(f"# in a checkout of {where}{branch}{folder}"))
     if service.target_hints.get("build") == "dockerfile":
         if service.runtime != "docker":
-            lines.append(f"# {service.runtime} needs a Dockerfile you write first")
+            lines.append(_one_line(f"# {service.runtime} needs a Dockerfile you write first"))
         elif service.dockerfile_path and service.dockerfile_path.strip("./") != "Dockerfile":
-            lines.append(f"# Render uses {service.dockerfile_path}: copy it to ./Dockerfile first")
+            path = _one_line(service.dockerfile_path)
+            lines.append(f"# Render uses {path}: copy it to ./Dockerfile first")
         lines.append(f"gcloud builds submit --project {out.ctx.project} --tag {target}")
     else:
         if service.build_command:
@@ -223,8 +225,11 @@ def _build_steps(out: _Out, service: AppService, name: str) -> None:
     out.ctx.info("APP-BUILD-STEPS", "\n".join(lines), subject=service.id)
 
 
-def _one_line(command: str) -> str:
-    return " ".join(command.split())
+def _one_line(text: str) -> str:
+    """Scanned text as it may appear in a README's shell block: one line, so a comment stays a
+    comment, with nothing invisible and nothing that could end the block."""
+    printable = "".join(ch if ch.isprintable() else " " for ch in text)
+    return " ".join(printable.replace("```", "").split())
 
 
 def _container(out: _Out, service: AppService, name: str, parent: Block, owner: Block) -> Block:
@@ -381,6 +386,9 @@ def _http_service(out: _Out, service: AppService) -> None:
     member.attr("role", "roles/run.invoker")
     if private == "signed_calls":
         member.attr("member", Ref("google_service_account.apps.member"))
+    elif service.target_hints.get("closed"):
+        member.comment("Closed: it was limited to certain addresses on Render (APP-IP-ALLOWLIST)")
+        member.attr("member", Ref("google_service_account.apps.member"))
     else:
         member.attr("member", "allUsers")
     url = out.file.block("output", f"{tf}_url")
@@ -454,19 +462,29 @@ def _static(out: _Out, service: AppService) -> None:
     site = block.block("website")
     site.attr("main_page_suffix", "index.html")
     site.attr("not_found_page", "404.html")
-    member = out.resource("google_storage_bucket_iam_member", tf)
-    member.comment("Anyone can read the site")
-    member.attr("bucket", Ref(f"google_storage_bucket.{tf}.name"))
-    member.attr("role", "roles/storage.objectViewer")
-    member.attr("member", "allUsers")
+    if not service.target_hints.get("closed"):
+        member = out.resource("google_storage_bucket_iam_member", tf)
+        member.comment("Anyone can open the site's files, but not list them")
+        member.attr("bucket", Ref(f"google_storage_bucket.{tf}.name"))
+        member.attr("role", "roles/storage.legacyObjectReader")
+        member.attr("member", "allUsers")
+    where = _one_line(service.repo or "the site repository")
     lines = [
-        f"# {service.name}",
-        f"# in a checkout of {service.repo or 'the site repository'}, after creating the bucket",
+        f"# {_one_line(service.name)}",
+        f"# in a checkout of {where}, after creating the bucket",
     ]
     if service.build_command:
-        lines.append(_one_line(service.build_command))
-    folder = (service.publish_path or ".").rstrip("/")
-    lines.append(f"gcloud storage rsync -r {folder} gs://{out.ctx.project}-{name}")
+        lines.append(f"# build it the way Render does: {_one_line(service.build_command)}")
+    folder = _one_line(service.publish_path or "").rstrip("/")
+    if folder.strip("./"):
+        # `./` keeps a name starting with a dash from being read as an option.
+        source = shlex.quote(f"./{folder.removeprefix('./')}")
+    else:
+        lines.append("# Render publishes the whole folder: put only what may be public in ./public")
+        source = "./public"
+    lines.append(
+        f"gcloud storage rsync -r --exclude='(^|/)\\.' {source} gs://{out.ctx.project}-{name}"
+    )
     out.ctx.info("APP-UPLOAD-STEPS", "\n".join(lines), subject=service.id)
 
 
