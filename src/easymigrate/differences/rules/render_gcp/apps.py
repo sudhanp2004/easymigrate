@@ -320,7 +320,11 @@ class AppIpAllowList(RenderRule):
     default = "closed"
 
     def subjects(self, ir):
-        return [s for s in _services(ir) if s.app_type in ("web", "static") and s.ip_allow_list]
+        return [
+            s
+            for s in _services(ir)
+            if s.app_type in ("web", "static") and s.ip_allow_list is not None
+        ]
 
     def context(self, obj):
         return {"allowed": obj.ip_allow_list}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import re
 from typing import Any
 
@@ -112,6 +113,7 @@ def normalize(snapshot: Snapshot, ctx: NormalizeContext) -> list[IntentObject]:
             ctx.unmodelled(f"Render service type {raw['type']!r}", subject=raw["id"])
             continue
         objects.append(_service(raw, app_type, service_ids[raw["id"]], stores))
+    _unknown_access(services, ctx)
     _other_regions(objects, ctx)
     return objects
 
@@ -166,14 +168,42 @@ def _service(
             if e["key"] != "PORT"  # Cloud Run sets it to the container port itself
         ],
         custom_domains=raw.get("domains") or [],
-        ip_allow_list=_restricted_to(raw.get("allowed_ips") or []),
+        ip_allow_list=_restricted_to(raw.get("allowed_ips")),
         suspended=raw.get("suspended") == "suspended",
     )
 
 
-def _restricted_to(cidrs: list[str]) -> list[str]:
-    """The allow-list, or nothing when it lets everyone in."""
-    return [] if {"0.0.0.0/0", "::/0"} & set(cidrs) else sorted(cidrs)
+def _restricted_to(cidrs: list[str] | None) -> list[str] | None:
+    """The allow-list, or None when it lets in every IPv4 address. Anything unclear (IPv6 only,
+    an entry that cannot be read) counts as a restriction, so it is asked about, not dropped."""
+    if cidrs is None:
+        return None
+    networks = []
+    for cidr in cidrs:
+        try:
+            network = ipaddress.ip_network(cidr.strip(), strict=False)
+        except ValueError:
+            continue
+        if isinstance(network, ipaddress.IPv4Network):
+            networks.append(network)
+    if any(network.prefixlen == 0 for network in ipaddress.collapse_addresses(networks)):
+        return None
+    return sorted(cidrs)
+
+
+def _unknown_access(services: list[dict[str, Any]], ctx: NormalizeContext) -> None:
+    unknown = sorted(
+        s["name"]
+        for s in services
+        if s["type"] in ("web_service", "static_site") and "allowed_ips" not in s
+    )
+    if unknown:
+        ctx.info(
+            "RENDER-ACCESS-UNKNOWN",
+            "Render did not say whether these are limited to certain IP addresses, so they are "
+            f"created open to everyone: {', '.join(unknown)}.",
+            suggestion="If one of them is limited in Render, remove its allUsers access first.",
+        )
 
 
 def _other_regions(objects: list[IntentObject], ctx: NormalizeContext) -> None:

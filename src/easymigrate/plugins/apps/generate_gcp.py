@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import posixpath
 import re
 import shlex
 from dataclasses import dataclass, field
@@ -21,6 +22,8 @@ _MIN_SQL_DISK_GIB = 10
 # Cloud Run sets these itself and refuses a service that tries to.
 _RESERVED_ENV = frozenset({"PORT", "K_SERVICE", "K_REVISION", "K_CONFIGURATION"})
 _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*$")
+# `gcloud storage rsync --exclude` matches from the start of the path, like Python's re.match.
+HIDDEN_FILES = r"(.*/)?\..*"
 _REDIS_POLICIES = {
     "noeviction": "noeviction",
     "allkeys_lru": "allkeys-lru",
@@ -475,15 +478,15 @@ def _static(out: _Out, service: AppService) -> None:
     ]
     if service.build_command:
         lines.append(f"# build it the way Render does: {_one_line(service.build_command)}")
-    folder = _one_line(service.publish_path or "").rstrip("/")
-    if folder.strip("./"):
+    folder = posixpath.normpath(_one_line(service.publish_path or "").lstrip("/") or ".")
+    if folder.split("/")[0] not in (".", ".."):
         # `./` keeps a name starting with a dash from being read as an option.
-        source = shlex.quote(f"./{folder.removeprefix('./')}")
-    else:
+        source = shlex.quote(f"./{folder}")
+    else:  # the repository itself, or somewhere outside it
         lines.append("# Render publishes the whole folder: put only what may be public in ./public")
         source = "./public"
     lines.append(
-        f"gcloud storage rsync -r --exclude='(^|/)\\.' {source} gs://{out.ctx.project}-{name}"
+        f"gcloud storage rsync -r --exclude='{HIDDEN_FILES}' {source} gs://{out.ctx.project}-{name}"
     )
     out.ctx.info("APP-UPLOAD-STEPS", "\n".join(lines), subject=service.id)
 
