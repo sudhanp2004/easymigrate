@@ -780,3 +780,27 @@ body {
   color: var(--h-ink);
   border-color: var(--h-muted);
 }
+
+.h-choice {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0 0 1rem;
+  color: var(--h-muted);
+}
+
+.h-choice button {
+  padding: 0.4rem 0.9rem;
+  border: 1px solid var(--h-input-line);
+  border-radius: 999px;
+  background: var(--h-card);
+  color: var(--h-ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.h-choice button[aria-pressed='true'] {
+  border-color: var(--h-accent);
+  background: var(--h-accent-soft);
+  font-weight: 600;
+}

@@ -124,6 +124,14 @@ tofu apply    # creates it after you type "yes"`}</pre>
           The role can only read configuration, only EasyMigrate can use it, and only with your
           session's secret code. You can read the template before creating it and delete it any time.
         </p>
+        <h3>I'm on Render. How does that work?</h3>
+        <p>
+          On the first step choose <strong>Render</strong>, create a <strong>Read only</strong> API key in
+          Render and paste it. It is used for that one scan and never saved, so delete it afterwards.
+          EasyMigrate keeps the names of your environment variables, never the values. Render services
+          can be downloaded as Terraform, with the commands to build your images; having EasyMigrate
+          create them for you isn't available yet.
+        </p>
         <h3>What do you store, and for how long?</h3>
         <p>
           Your scan results and choices, encrypted, plus the role name. Never AWS keys or passwords.

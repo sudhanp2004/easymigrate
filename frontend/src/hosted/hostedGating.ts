@@ -7,7 +7,7 @@ export type HostedStep = (typeof HOSTED_STEPS)[number]
 export type HostedPage = HostedStep | 'download' | 'transfer'
 
 export const STEP_LABELS: Record<HostedStep, string> = {
-  connect: 'Connect AWS',
+  connect: 'Connect',
   scan: 'Scan',
   review: 'Review',
   decisions: 'Decisions',
@@ -22,14 +22,17 @@ const STAGE_FOR: Partial<Record<HostedStep, string>> = {
 
 const BEFORE_MESSAGE: Record<HostedStep, string> = {
   connect: '',
-  scan: 'Connect your AWS account first.',
+  scan: 'Connect your account first.',
   review: 'Run the scan first.',
   decisions: 'Review what the scan found first.',
   finish: 'Go through the decisions first.',
 }
 
 export function stepComplete(step: HostedStep, state: HostedState): boolean {
-  if (step === 'connect') return Boolean(state.aws?.account_id)
+  if (step === 'connect') {
+    // A Render scan needs no connection of its own: the key is used once and forgotten.
+    return Boolean(state.aws?.account_id) || state.source?.cloud === 'render'
+  }
   if (step === 'finish') return false
   const stage = state.stages.find((s) => s.name === STAGE_FOR[step])
   if (!stage?.complete) return false

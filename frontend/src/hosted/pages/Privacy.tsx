@@ -27,7 +27,9 @@ export function Privacy() {
           </li>
         </ul>
         <p>
-          We never receive or store AWS passwords or access keys. The role gives EasyMigrate
+          If you scan Render: your API key is used for that one scan and never saved. A read-only key
+          can see your environment variable values; we keep the names and discard the values as they
+          arrive. We never receive or store AWS passwords or access keys. The role gives EasyMigrate
           temporary, read-only credentials for each scan; they are used in memory and never saved.
           We never read your data: no database contents, disk contents or bucket files.
         </p>

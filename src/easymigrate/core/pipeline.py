@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -41,6 +42,7 @@ from easymigrate.differences.model import (
     Difference,
     DifferenceRule,
 )
+from easymigrate.ir.apps import AppCache, AppDatabase, AppService
 from easymigrate.ir.base import Finding, IntentObject, IRDocument
 from easymigrate.ir.database import DatabaseInstance
 from easymigrate.ir.kubernetes import KubernetesCluster
@@ -92,7 +94,50 @@ def scan(
         findings.extend(ctx.findings)
     findings.extend(_inventory_findings(source, connection, plugins))
 
-    snapshot_dir = project.snapshot_dir("aws")
+    _save_scan(project, "aws", account_id, region, files, findings)
+    return ScanSummary(account_id, region, sorted(files), findings, first_run)
+
+
+def scan_render(
+    project: Project, *, api_key: str, workspace: str | None = None, source: Any = None
+) -> ScanSummary:
+    """Read one Render workspace. `api_key` is used for this call only and never saved."""
+    first_run = project.init()
+    source = source if source is not None else registry.RenderSource()
+    connection = source.connect(api_key=api_key, workspace=workspace)
+    ctx = CollectContext(plugin="render")
+    files = source.collect(connection, ctx)
+    if not any(files.values()):
+        raise EasyMigrateError(
+            "Nothing was found in this Render workspace: no services, databases or Key Value "
+            "instances that this key can read."
+        )
+    region = _main_render_region(files)
+    _save_scan(project, "render", connection.owner_id, region, files, ctx.findings)
+    return ScanSummary(connection.owner_id, region, sorted(files), ctx.findings, first_run)
+
+
+def _main_render_region(files: dict[str, Any]) -> str:
+    """Render has no scan region: use the one most things run in (static sites have none)."""
+    found = Counter(
+        region
+        for items in files.values()
+        for item in items
+        if (region := item.get("region") or (item.get("details") or {}).get("region"))
+    )
+    # Ties go to the first by name, so a repeated scan gives the same answer.
+    return min(found, key=lambda r: (-found[r], r)) if found else "oregon"
+
+
+def _save_scan(
+    project: Project,
+    cloud: str,
+    account_id: str,
+    region: str,
+    files: dict[str, Any],
+    findings: list[Finding],
+) -> None:
+    snapshot_dir = project.snapshot_dir(cloud)
     if snapshot_dir.is_dir():
         for old in snapshot_dir.glob("*.json"):
             old.unlink()
@@ -110,10 +155,9 @@ def scan(
     config = project.load_config()
     project.save_config(
         config.model_copy(
-            update={"source": SourceConfig(cloud="aws", account_id=account_id, region=region)}
+            update={"source": SourceConfig(cloud=cloud, account_id=account_id, region=region)}
         )
     )
-    return ScanSummary(account_id, region, sorted(files), findings, first_run)
 
 
 def _inventory_findings(source: Any, connection: Any, plugins: Sequence[Plugin]) -> list[Finding]:
@@ -229,9 +273,10 @@ def set_scope(
 def analyze(
     project: Project, *, plugins: Sequence[Plugin] | None = None, strict: bool = False
 ) -> IRDocument:
-    plugins = registry.PLUGINS if plugins is None else plugins
+    cloud = project.source_cloud()
+    plugins = registry.plugins_for(cloud) if plugins is None else plugins
     check_plugin_order(plugins)
-    snapshot_dir = project.snapshot_dir("aws")
+    snapshot_dir = project.snapshot_dir(cloud)
     meta = project.read_json(snapshot_dir / SCAN_FILE, produced_by="scan")
     snapshot = Snapshot.from_dir(snapshot_dir)
     ctx = NormalizeContext(account_id=meta["account_id"], region=meta["region"], strict=strict)
@@ -250,7 +295,7 @@ def analyze(
 
     doc = IRDocument(
         source={
-            "cloud": "aws",
+            "cloud": cloud,
             "account_id": meta["account_id"],
             "region": meta["region"],
             "scanned_at": meta["scanned_at"],
@@ -456,7 +501,7 @@ def _resource_change_counts(show: dict[str, Any]) -> tuple[int, int, int, list[s
     return add, change, destroy, changed_or_destroyed
 
 
-def _primary_instances(document: IRDocument) -> list[DatabaseInstance]:
+def _primary_instances(document: IRDocument) -> list[DatabaseInstance | AppDatabase]:
     """Non-excluded primary `database_instance`s: replicas need no password of their
     own (a Cloud SQL replica inherits its primary's users), and an excluded instance
     was never going to be generated."""
@@ -464,7 +509,7 @@ def _primary_instances(document: IRDocument) -> list[DatabaseInstance]:
         instance
         for instance in document.of_kind(DatabaseInstance)
         if instance.excluded is None and instance.role == "primary"
-    ]
+    ] + [database for database in document.of_kind(AppDatabase) if database.excluded is None]
 
 
 def _db_password_env_var(ir_id: str) -> str:
@@ -499,7 +544,7 @@ def _resolve_db_passwords(
     non-interactive ways to supply it, when any remain unresolved."""
     db_passwords = db_passwords or {}
     resolved: dict[str, str] = {}
-    missing: list[DatabaseInstance] = []
+    missing: list[DatabaseInstance | AppDatabase] = []
     for instance in _primary_instances(document):
         value = db_passwords.get(instance.id)
         if value is None:
@@ -527,7 +572,7 @@ def _required_gcp_services(document: IRDocument) -> set[str]:
     """`sqladmin.googleapis.com` when any Cloud SQL instance will be generated, plus
     `servicenetworking.googleapis.com` when any of them uses Private Services Access
     (spec §6.4), and `container.googleapis.com` when any GKE cluster will be generated."""
-    services: set[str] = set()
+    services = _app_services(document)
     # GKE needs the Kubernetes Engine API (spec 5 §6).
     if any(cluster.excluded is None for cluster in document.of_kind(KubernetesCluster)):
         services.add("container.googleapis.com")
@@ -540,6 +585,24 @@ def _required_gcp_services(document: IRDocument) -> set[str]:
     if any(instance.target_hints.get("psa") is not None for instance in instances):
         services.add("servicenetworking.googleapis.com")
     return services
+
+
+def _app_services(document: IRDocument) -> set[str]:
+    """The APIs an app platform's services, databases and caches need."""
+    needed: set[str] = set()
+    apps = [app for app in document.of_kind(AppService) if app.excluded is None]
+    containers = [app for app in apps if app.app_type != "static"]
+    if containers:
+        needed |= {"run.googleapis.com", "iam.googleapis.com"}
+    if any(app.runtime != "image" for app in containers):
+        needed |= {"artifactregistry.googleapis.com", "cloudbuild.googleapis.com"}
+    if any(app.app_type == "cron" for app in containers):
+        needed.add("cloudscheduler.googleapis.com")
+    if any(db.excluded is None for db in document.of_kind(AppDatabase)):
+        needed.add("sqladmin.googleapis.com")
+    if any(cache.excluded is None for cache in document.of_kind(AppCache)):
+        needed |= {"redis.googleapis.com", "compute.googleapis.com"}
+    return needed
 
 
 def _check_security_policy_quota(document: IRDocument, gcp: Any, gcp_project: str) -> None:
@@ -570,6 +633,8 @@ class GenerateSummary:
     files: list[str]
     password_variables: list[str]
     findings: list[Finding]
+    source_cloud: str = "aws"
+    gcp_services: list[str] = field(default_factory=list)
 
 
 def _resolve_for_generation(project: Project, gcp_region: str | None) -> tuple[Any, str, Any, Any]:
@@ -628,7 +693,7 @@ def _write_terraform(
         findings=findings,
     )
     written: list[str] = []
-    for gen_plugin in registry.PLUGINS:
+    for gen_plugin in registry.plugins_for(document.source.get("cloud", "aws")):
         hcl_file = gen_plugin.generate_gcp(document, ctx)
         project.write_text(terraform_dir / f"{gen_plugin.name}.tf", hcl_file.render())
         written.append(f"{gen_plugin.name}.tf")
@@ -653,6 +718,8 @@ def generate(
         files=files,
         password_variables=sorted(registry.database_password_variables(resolved.document).values()),
         findings=[*resolved.document.findings, *findings],
+        source_cloud=resolved.document.source.get("cloud", "aws"),
+        gcp_services=sorted(_required_gcp_services(resolved.document)),
     )
 
 

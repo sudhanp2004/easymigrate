@@ -1,6 +1,7 @@
 """Intent-level intermediate representation."""
 
 from easymigrate.ir import (  # registers kinds; import order does not matter
+    apps,
     compute,
     database,
     iam,
@@ -26,6 +27,7 @@ __all__ = [
     "ResolutionRef",
     "SourceRef",
     "StrictModel",
+    "apps",
     "compute",
     "database",
     "iam",

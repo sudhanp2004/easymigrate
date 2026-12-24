@@ -472,6 +472,7 @@ dependencies = [
     { name = "google-cloud-storage" },
     { name = "pydantic" },
     { name = "pyyaml" },
+    { name = "requests" },
     { name = "rich" },
     { name = "typer" },
 ]
@@ -511,6 +512,7 @@ requires-dist = [
     { name = "psycopg", extras = ["binary"], marker = "extra == 'web'", specifier = ">=3.2" },
     { name = "pydantic", specifier = ">=2.7" },
     { name = "pyyaml", specifier = ">=6.0" },
+    { name = "requests", specifier = ">=2.31" },
     { name = "rich", specifier = ">=13.7" },
     { name = "sse-starlette", marker = "extra == 'ui'", specifier = ">=2.1" },
     { name = "sse-starlette", marker = "extra == 'web'", specifier = ">=2.1" },

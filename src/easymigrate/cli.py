@@ -1,6 +1,7 @@
 """Command-line entry point. Commands only call `easymigrate.core`."""
 
 import json
+import os
 import socket
 import sys
 import webbrowser
@@ -24,6 +25,7 @@ from easymigrate.core.pipeline import destroy as run_destroy
 from easymigrate.core.pipeline import plan as run_plan
 from easymigrate.core.pipeline import resolve as run_resolve
 from easymigrate.core.pipeline import scan as run_scan
+from easymigrate.core.pipeline import scan_render as run_scan_render
 from easymigrate.core.project import Project, StageInputMissing
 from easymigrate.core.regions import gcp_region_for
 from easymigrate.core.report import Report, build_report, write_report
@@ -143,8 +145,19 @@ def scan(
     aws_role_arn: str | None = typer.Option(
         None, "--aws-role-arn", help="Read-only IAM role to assume for the scan."
     ),
+    source: str = typer.Option(
+        "aws", "--from", help="What to scan: aws, or render (reads RENDER_API_KEY)."
+    ),
+    workspace: str | None = typer.Option(
+        None, "--workspace", help="Render workspace id or name, if the key can see several."
+    ),
 ) -> None:
-    """Scan a live AWS region into .easymigrate/snapshot/aws/."""
+    """Scan a live AWS region, or a Render workspace, into .easymigrate/snapshot/."""
+    if source not in ("aws", "render"):
+        _fail("--from must be aws or render")
+    if source == "render":
+        _scan_render(workspace)
+        return
     if not region:
         _fail("pass --region, e.g. --region ap-south-1")
     project = Project(Path.cwd())
@@ -156,6 +169,20 @@ def scan(
         f"Scanned AWS account {summary.account_id} in {summary.region}: "
         f"{len(summary.files)} snapshot file(s)."
     )
+    _print_findings(summary.findings)
+    console.print("Next: run `easymigrate analyze`.", markup=False)
+
+
+def _scan_render(workspace: str | None) -> None:
+    # From the environment, never a flag: flags end up in shell history and process lists.
+    key = os.environ.get("RENDER_API_KEY", "").strip()
+    if not key:
+        _fail("set RENDER_API_KEY to a read-only Render API key first")
+    with _user_errors():
+        summary = run_scan_render(Project(Path.cwd()), api_key=key, workspace=workspace)
+    if summary.first_run:
+        console.print(METADATA_NOTE, markup=False)
+    console.print(f"Scanned Render workspace {summary.account_id}.", markup=False)
     _print_findings(summary.findings)
     console.print("Next: run `easymigrate analyze`.", markup=False)
 

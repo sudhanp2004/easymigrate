@@ -6,6 +6,8 @@ and listed per release.
 
 ## Unreleased
 
+- **Render as a source**: `easymigrate scan --from render`, and a Render choice on the hosted site
+  (download only). Saved projects from earlier versions load unchanged (schema 2).
 - **Hosted free report** at https://easymigrate-api.onrender.com: connect AWS through a read-only
   CloudFormation role (external ID per session, no keys), scan, review differences, choose
   decisions and download the GCP Terraform + report. No GCP access, no apply. Anonymous

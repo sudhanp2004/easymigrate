@@ -51,14 +51,14 @@ def download(body: DownloadRequest, request: Request, rec: Ws, current: Proj, ct
             raise HTTPException(
                 status_code=400,
                 detail=(
-                    "EasyMigrate doesn't know which Google Cloud region matches this AWS "
+                    "EasyMigrate doesn't know which Google Cloud region matches the scanned "
                     "region. Pick a Google Cloud region and download again."
                 ),
             ) from None
         raise
     audit.record(ctx, request, "download", rec=rec, files=len(summary.files))
     source_config = current.load_config().source
-    account = rec.account_id or (source_config.account_id if source_config else "aws")
+    account = source_config.account_id if source_config else (rec.account_id or "aws")
     region = source_config.region if source_config else (rec.region or "region")
     return Response(
         content=build_zip(current, summary),

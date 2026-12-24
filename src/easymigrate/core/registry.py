@@ -6,9 +6,13 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from easymigrate.core.errors import SourceConnectionError
-from easymigrate.core.plugin import Plugin
+from easymigrate.core.plugin import CollectContext, Plugin
 from easymigrate.engine import tofu as tofu_engine
 from easymigrate.ir.base import IRDocument
+from easymigrate.plugins.apps import AppsPlugin
+from easymigrate.plugins.apps.generate_gcp import (
+    database_password_variables as _app_password_variables,
+)
 from easymigrate.plugins.compute import ComputePlugin
 from easymigrate.plugins.database import DatabasePlugin
 from easymigrate.plugins.database.generate_gcp import (
@@ -23,6 +27,7 @@ from easymigrate.providers.aws import source as aws_source
 from easymigrate.providers.gcp import access as gcp_access
 from easymigrate.providers.gcp import boilerplate, state_bucket
 from easymigrate.providers.gcp import services as gcp_services
+from easymigrate.providers.render import source as render_source
 
 PLUGINS: tuple[Plugin, ...] = (
     NetworkPlugin(),
@@ -33,6 +38,29 @@ PLUGINS: tuple[Plugin, ...] = (
     DatabasePlugin(),
     IamPlugin(),
 )
+
+RENDER_PLUGINS: tuple[Plugin, ...] = (AppsPlugin(),)
+
+
+def plugins_for(cloud: str) -> tuple[Plugin, ...]:
+    """The plugins that read, model and generate what `cloud` holds."""
+    return RENDER_PLUGINS if cloud == "render" else PLUGINS
+
+
+class RenderSource:
+    """Adapts the Render API client to what `core.pipeline.scan_render` needs."""
+
+    def connect(self, *, api_key: str, workspace: str | None = None) -> Any:
+        try:
+            return render_source.connect(api_key, workspace)
+        except render_source.RenderError as exc:
+            raise SourceConnectionError(str(exc)) from None
+
+    def collect(self, connection: Any, ctx: CollectContext) -> dict[str, Any]:
+        try:
+            return AppsPlugin().collect_render(connection, ctx)
+        except render_source.RenderError as exc:
+            raise SourceConnectionError(str(exc)) from None
 
 
 class AwsSource:
@@ -226,4 +254,4 @@ def database_password_variables(resolved: IRDocument) -> dict[str, str]:
     `database_instance`, so `pipeline.plan()` can key `secrets.auto.tfvars.json` with
     exactly the names the database generator gave its `variable` blocks (plan 4:
     avoids recomputing those names, which is exactly the drift this seam prevents)."""
-    return _database_password_variables(resolved)
+    return {**_database_password_variables(resolved), **_app_password_variables(resolved)}

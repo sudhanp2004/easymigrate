@@ -21,6 +21,7 @@ from easymigrate.ir.versioning import SCHEMA_VERSION, NewerSchema, StaleSchema, 
 # is `lambda data: data`), and record the new fingerprint here.
 FINGERPRINTS = {
     "1": "d53bdd0ed5398f9b151477e379b59893301a577730340ddafd443f3bc12bd4f1",
+    "2": "cc72d032b01b9b4c43623db1f31d101667831e7f6ae4ba07317b7511c88052ea",
 }
 
 

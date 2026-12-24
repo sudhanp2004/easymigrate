@@ -38,7 +38,7 @@ class ProjectState(StrictModel):
 
 def project_state(project: Project) -> ProjectState:
     stages = [
-        _stage_from_file("scan", project.snapshot_dir("aws") / SCAN_FILE),
+        _stage_from_file("scan", project.snapshot_dir(project.source_cloud()) / SCAN_FILE),
         _stage_from_file("analyze", project.ir_path),
         _stage_from_file("resolve", project.decisions_path),
         _stage_from_file("plan", project.tfplan_path),

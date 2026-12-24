@@ -24,6 +24,9 @@ const KIND_NAMES: Record<string, string> = {
   bucket: 'Storage buckets',
   load_balancer: 'Load balancers',
   iam_role: 'IAM roles',
+  app_service: 'Services and sites',
+  app_database: 'Postgres databases',
+  app_cache: 'Key Value instances',
 }
 
 const LEVEL_NAMES: Record<string, string> = {
@@ -90,7 +93,7 @@ export function Review({ project }: HostedPageProps) {
           <div className="h-card">
             <h2>Just checking?</h2>
             <p>
-              You can stop here. Nothing has been changed in AWS or created anywhere. Read the full report
+              You can stop here. Nothing has been changed or created anywhere. Read the full report
               of what moves, what changes and what can't move, or carry on to decide how each difference
               is handled and take the result with you.
             </p>

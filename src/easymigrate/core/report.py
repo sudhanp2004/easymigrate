@@ -19,6 +19,7 @@ from easymigrate.differences.decisions import from_yaml
 from easymigrate.differences.engine import catalogue
 from easymigrate.differences.model import DifferenceRule
 from easymigrate.differences.rules.aws_gcp.iam_facts import NOTES, suggest
+from easymigrate.ir.apps import AppCache, AppDatabase, AppService
 from easymigrate.ir.base import Finding, IRDocument
 from easymigrate.ir.compute import ComputeInstance, Disk, InstanceTemplate
 from easymigrate.ir.database import DatabaseInstance
@@ -162,6 +163,18 @@ class LoadBalancerRow:
 
 
 @dataclass(frozen=True)
+class AppRow:
+    """What one app-platform service, database or cache becomes, in the user's terms."""
+
+    id: str
+    becomes: str
+    notes: list[str]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"id": self.id, "becomes": self.becomes, "notes": list(self.notes)}
+
+
+@dataclass(frozen=True)
 class IamRoleRow:
     """One IAM role a migrated object uses, and where to start on GCP (spec 8 §5)."""
 
@@ -234,6 +247,7 @@ class Report:
     kubernetes: list[KubernetesRow] = field(default_factory=list)
     storage: list[StorageRow] = field(default_factory=list)
     load_balancers: list[LoadBalancerRow] = field(default_factory=list)
+    apps: list[AppRow] = field(default_factory=list)
     iam: IamView | None = None
     plan: PlanSummaryView | None = None
 
@@ -256,6 +270,7 @@ class Report:
             "kubernetes": [k.to_dict() for k in self.kubernetes],
             "storage": [b.to_dict() for b in self.storage],
             "load_balancers": [lb.to_dict() for lb in self.load_balancers],
+            "apps": [a.to_dict() for a in self.apps],
             "iam": self.iam.to_dict() if self.iam else None,
             "plan": self.plan.to_dict() if self.plan else None,
         }
@@ -315,6 +330,14 @@ class Report:
         else:
             lines.append("Nothing translated yet.")
         lines.append("")
+
+        if self.apps:
+            lines.append("## What each part becomes")
+            for app in self.apps:
+                lines.append(f"### {app.id}")
+                lines.append(f"- Becomes: {app.becomes}")
+                lines.extend(f"- {note}" for note in app.notes)
+            lines.append("")
 
         if self.databases:
             lines.append("## Databases")
@@ -839,6 +862,62 @@ def _load_balancer_rows(resolved: IRDocument | None) -> list[LoadBalancerRow]:
     return rows
 
 
+_APP_TARGET = {
+    "web": "a public Cloud Run service",
+    "private": "a Cloud Run service only your own services may call",
+    "worker": "a Cloud Run worker pool",
+    "cron": "a Cloud Run job started by Cloud Scheduler",
+    "static": "a public Cloud Storage bucket",
+}
+
+
+def _app_rows(resolved: IRDocument | None) -> list[AppRow]:
+    if resolved is None:
+        return []
+    rows = []
+    for app in resolved.of_kind(AppService):
+        if app.excluded is not None:
+            continue
+        hints, notes = app.target_hints, []
+        if app.app_type != "static":
+            cpu = hints.get("vcpus", app.vcpus)
+            memory = hints.get("memory_mib", app.memory_mib)
+            notes.append(f"Size: {cpu:g} vCPU, {memory} MiB (Render plan: {app.plan})")
+        if app.schedule:
+            notes.append(f"Schedule: {app.schedule} (UTC)")
+        linked = sorted({v.link for v in app.env_vars if v.link})
+        if linked:
+            notes.append(f"Connected to: {', '.join(linked)}")
+        empty = [v.key for v in app.env_vars if v.link is None]
+        if empty:
+            notes.append(f"Environment variables to fill in: {', '.join(empty)}")
+        if app.disk_mount:
+            notes.append(
+                f"Files at {app.disk_mount}: "
+                + ("kept in a storage bucket" if hints.get("disk_bucket") else "not kept")
+            )
+        if app.pre_deploy_command:
+            notes.append(f"Run this yourself before each release: `{app.pre_deploy_command}`")
+        if app.custom_domains:
+            notes.append(f"Domains still pointing at Render: {', '.join(app.custom_domains)}")
+        rows.append(AppRow(app.id, _APP_TARGET[app.app_type], notes))
+    for database in resolved.of_kind(AppDatabase):
+        if database.excluded is None:
+            rows.append(
+                AppRow(
+                    database.id,
+                    f"Cloud SQL for PostgreSQL {database.target_hints.get('major')}, "
+                    f"{database.target_hints.get('tier')}",
+                    ["Created empty: copy the data with pg_dump and pg_restore"],
+                )
+            )
+    for cache in resolved.of_kind(AppCache):
+        if cache.excluded is None:
+            gib = cache.target_hints.get("memory_gib")
+            rows.append(AppRow(cache.id, f"Memorystore for Redis, {gib} GiB", ["Starts empty"]))
+    return rows
+
+
 def _iam_view(resolved: IRDocument | None) -> IamView | None:
     if resolved is None:
         return None
@@ -1038,6 +1117,7 @@ def build_report(project: Project) -> Report:
         kubernetes=kubernetes,
         storage=storage,
         load_balancers=load_balancers,
+        apps=_app_rows(resolved),
         iam=iam,
         plan=plan_summary,
     )

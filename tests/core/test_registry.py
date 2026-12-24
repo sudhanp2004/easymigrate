@@ -74,12 +74,15 @@ def test_gcp_target_services_enabled_returns_none_when_check_fails(monkeypatch):
 
 
 def test_database_password_variables_delegates_to_generator(monkeypatch):
+    from easymigrate.ir.base import IRDocument
+
     sentinel = {"database_instance:a": "db_password_a"}
     monkeypatch.setattr(
         "easymigrate.core.registry._database_password_variables", lambda resolved: sentinel
     )
 
-    assert registry.database_password_variables(object()) is sentinel
+    empty = IRDocument(source={}, objects=[])
+    assert registry.database_password_variables(empty) == sentinel
 
 
 def test_new_tofu_leaves_the_environment_alone_unless_one_is_given(monkeypatch, tmp_path):

@@ -9,7 +9,7 @@ export function Decisions({ project }: HostedPageProps) {
       <div className="h-intro">
         <h1>Decide how each difference is handled</h1>
         <p className="h-lead">
-          AWS and Google Cloud don't work exactly the same way. Each difference below already has a
+          Your current setup and Google Cloud don't work exactly the same way. Each difference below already has a
           safe default chosen, so you can usually just continue. Change one if you prefer another
           option. Anything marked as manual needs a tick to confirm you have read it.
         </p>

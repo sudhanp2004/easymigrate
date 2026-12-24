@@ -80,7 +80,7 @@ def test_decision_and_decision_set_round_trip():
     )
     decision = Decision(key=diffs.key, strategy="keep", decided_by="default")
     decision_set = DecisionSet(differences_fingerprint="abc", decisions=[decision])
-    assert decision_set.schema_version == "1"
+    assert decision_set.schema_version == "2"
     assert decision_set.acknowledged_in_bulk is False
 
 

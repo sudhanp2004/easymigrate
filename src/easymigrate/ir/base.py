@@ -22,7 +22,7 @@ class StrictModel(BaseModel):
 
 
 class SourceRef(StrictModel):
-    cloud: Literal["aws"]
+    cloud: Literal["aws", "render"]
     type: str
     id: str
     region: str

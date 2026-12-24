@@ -59,6 +59,7 @@ export interface DestroyPreview {
 
 export interface TransferState {
   enabled: boolean
+  source?: string
   signed_in: boolean
   gcp: GcpConnection | null
   gcp_region: string | null

@@ -9,6 +9,7 @@ from easymigrate.differences.model import (
     DifferenceRuleError,
 )
 from easymigrate.differences.rules.aws_gcp import AWS_GCP_RULES
+from easymigrate.differences.rules.render_gcp import RENDER_GCP_RULES
 from easymigrate.ir.base import IRDocument, ResolutionRef, StrictModel
 
 
@@ -29,7 +30,8 @@ class ResolvedIR(StrictModel):
 
 
 def catalogue() -> tuple[DifferenceRule, ...]:
-    return AWS_GCP_RULES
+    # Each source's rules look only at the kinds that source produces, so they never overlap.
+    return (*AWS_GCP_RULES, *RENDER_GCP_RULES)
 
 
 def detect(ir: IRDocument, rules: tuple[DifferenceRule, ...] | None = None) -> list[Difference]:

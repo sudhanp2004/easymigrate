@@ -3,7 +3,6 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Transfer } from './Transfer'
 import type { HostedState, TransferState } from '../types'
-import type { Account } from '../useAccount'
 
 const hosted: HostedState = {
   root: 'workspace',
@@ -67,19 +66,10 @@ function mockApi(state: TransferState, extra: (url: string, init?: RequestInit) 
   )
 }
 
-const account: Account = {
-  state: { user: { id: 'u1', email: 'ada@example.com', name: 'Ada', admin: false }, providers: [], workspaces: [] },
-  signInUrl: (provider) => `https://api.example/api/auth/login/${provider}`,
-  signOut: vi.fn(),
-  openMigration: vi.fn(),
-  newMigration: vi.fn(),
-  deleteAccount: vi.fn(),
-}
-
-function renderTransfer(withAccount: Account = account) {
+function renderTransfer() {
   return render(
     <MemoryRouter>
-      <Transfer project={{ state: hosted, refresh: vi.fn(), activeJob: null }} account={withAccount} />
+      <Transfer project={{ state: hosted, refresh: vi.fn(), activeJob: null }} />
     </MemoryRouter>,
   )
 }
@@ -246,11 +236,7 @@ describe('Transfer', () => {
 
   it('lets a visitor who is not signed in connect, and tells them how long it is kept', async () => {
     mockApi({ ...base, signed_in: false })
-    const visitor: Account = {
-      ...account,
-      state: { user: null, providers: [{ id: 'google', label: 'Google' }], workspaces: [] },
-    }
-    renderTransfer(visitor)
+    renderTransfer()
 
     expect(await screen.findByLabelText(/google cloud project id/i)).toBeInTheDocument()
     expect(screen.queryByText(/needs an account/i)).not.toBeInTheDocument()

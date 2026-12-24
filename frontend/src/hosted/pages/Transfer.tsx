@@ -4,7 +4,6 @@ import { ApiError, api } from '../../api/client'
 import type { JobRecord } from '../../api/types'
 import { useJobStream } from '../../api/useJobStream'
 import type { HostedPageProps, TransferState } from '../types'
-import type { Account } from '../useAccount'
 
 const LOG_LINES = 300
 
@@ -49,7 +48,7 @@ function JobLog({ lines, status }: { lines: string[]; status: string | null }) {
   )
 }
 
-export function Transfer({ project, account }: HostedPageProps & { account: Account }) {
+export function Transfer({ project }: HostedPageProps) {
   const [t, setT] = useState<TransferState | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [jobId, setJobId] = useState<string | null>(project.activeJob?.id ?? null)
@@ -150,7 +149,11 @@ export function Transfer({ project, account }: HostedPageProps & { account: Acco
       <section className="h-page">
         <h1>Move it to Google Cloud</h1>
         <div className="h-card">
-          <p>Moving things for you isn't switched on for this server yet.</p>
+          <p>
+            {t.source === 'render'
+              ? "Services from Render need their images built first, so EasyMigrate can't create them for you yet. The download has the Terraform and the exact commands."
+              : "Moving things for you isn't switched on for this server yet."}
+          </p>
           <Link className="h-button" to="/app/download">
             Download the Terraform instead
           </Link>

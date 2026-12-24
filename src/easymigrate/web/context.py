@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from easymigrate.core import registry
 from easymigrate.core.project import Project
 from easymigrate.ui.jobs import JobRecord, JobStore
 from easymigrate.web.models import JobHistory
@@ -59,6 +60,7 @@ class AppContext:
     slots: ScanSlots
     heavy: ScanSlots
     operator: Any = None  # registry.GcpOperator, or None when transfer is switched off
+    render: Any = field(default_factory=registry.RenderSource)  # the Render source seam
     http: Any = None  # an httpx.Client for sign-in calls; None builds one per call
     _job_stores: dict[str, JobStore] = field(default_factory=dict)
     _job_stores_lock: threading.Lock = field(default_factory=threading.Lock)

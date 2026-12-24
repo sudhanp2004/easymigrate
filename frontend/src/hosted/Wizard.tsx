@@ -217,7 +217,7 @@ export function Wizard() {
           <Route path="download" element={page('download', <Download {...props} />)} />
           <Route
             path="transfer"
-            element={page('transfer', <Transfer {...props} account={account} />)}
+            element={page('transfer', <Transfer {...props} />)}
           />
           <Route path="report" element={page('decisions', <Report />)} />
           <Route path="*" element={<Navigate to="/app" replace />} />

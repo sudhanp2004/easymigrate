@@ -16,6 +16,15 @@ Python 3.12 or newer. From a checkout or a release wheel:
 `[ui]` adds the local review UI; leave it out for the CLI alone. `easymigrate --version`
 prints the version; changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
+## From Render
+
+    export RENDER_API_KEY=...        # a Read only key; used for the scan, never saved
+    easymigrate scan --from render   # then analyze and resolve as below
+
+Services, workers and cron jobs become Cloud Run, Postgres becomes Cloud SQL, Key Value becomes
+Memorystore, static sites become Cloud Storage. Environment variable names are kept, never their
+values. Build the container images before `apply`; the hosted download's README lists the commands.
+
 ## Usage
 
     # 1. Read a live AWS region (read-only access is enough)

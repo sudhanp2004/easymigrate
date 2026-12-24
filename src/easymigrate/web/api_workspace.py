@@ -6,7 +6,7 @@ from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, Request, Response
 
-from easymigrate.core.regions import REGION_MAP
+from easymigrate.core.regions import suggested_gcp_region
 from easymigrate.ir.base import StrictModel
 from easymigrate.ui.state import ProjectState, project_state
 from easymigrate.web import audit, transfer
@@ -107,7 +107,7 @@ def get_project(request: Request, response: Response, rec: Ws, current: Proj, ct
         if rec.role_arn
         else None
     )
-    region = rec.region or (base.source or {}).get("region")
+    region = (base.source or {}).get("region") or rec.region
     return WebState(
         root="workspace",
         stages=[s for s in base.stages if s.name in _WEB_STAGES],
@@ -116,6 +116,6 @@ def get_project(request: Request, response: Response, rec: Ws, current: Proj, ct
         blocked=base.blocked,
         active_job=base.active_job,
         aws=aws,
-        suggested_gcp_region=REGION_MAP.get(region) if region else None,
+        suggested_gcp_region=suggested_gcp_region(region) if region else None,
         expires_at=rec.last_active_at + (ACCOUNT_RETENTION if rec.user_id else RETENTION),
     )

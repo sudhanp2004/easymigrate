@@ -282,11 +282,12 @@ def test_ir_from_an_older_schema_says_so_instead_of_dumping_pydantic(tmp_path):
 
 def test_a_genuinely_corrupt_ir_still_raises_the_validation_error(tmp_path):
     from easymigrate.core.project import Project, StaleProjectState
+    from easymigrate.ir.versioning import SCHEMA_VERSION
 
     project = Project(tmp_path)
     project.init()
     path = project.ir_path
-    path.write_text(json.dumps({"schema_version": "1", "source": {}, "objects": [{}]}))
+    path.write_text(json.dumps({"schema_version": SCHEMA_VERSION, "source": {}, "objects": [{}]}))
 
     with pytest.raises(Exception) as exc:
         project.read_ir(path, produced_by="analyze")

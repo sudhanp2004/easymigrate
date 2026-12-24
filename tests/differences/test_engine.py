@@ -61,10 +61,12 @@ def _rule(rule_id, detect_fn=None, apply_fn=None, strategies=(_KEEP,), default="
     return type(f"_Rule_{rule_id.replace('-', '_')}", (DifferenceRule,), attrs)()
 
 
-def test_catalogue_returns_aws_gcp_rules():
+def test_catalogue_holds_every_sources_rules_once():
     from easymigrate.differences.rules.aws_gcp import AWS_GCP_RULES
+    from easymigrate.differences.rules.render_gcp import RENDER_GCP_RULES
 
-    assert catalogue() == AWS_GCP_RULES
+    assert catalogue() == (*AWS_GCP_RULES, *RENDER_GCP_RULES)
+    assert len({rule.id for rule in catalogue()}) == len(catalogue())
 
 
 def test_detect_sorts_by_key():

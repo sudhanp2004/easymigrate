@@ -29,6 +29,29 @@ export function HostedScan({ project }: HostedPageProps) {
 
   const running = jobId !== null && status === null
 
+  if (project.state?.source?.cloud === 'render' || !aws) {
+    return (
+      <section className="h-page">
+        <h1>Scan your Render workspace</h1>
+        <div className="h-card">
+          <p>
+            {scanned
+              ? "Your workspace has been scanned. To scan again, paste a key again: EasyMigrate doesn't keep it."
+              : 'Connect first, then scan.'}
+          </p>
+          <Link className="h-button h-button-ghost" to="/app/connect">
+            {scanned ? 'Scan again' : 'Connect'}
+          </Link>{' '}
+          {scanned && (
+            <Link className="h-button" to="/app/review">
+              Next: review what was found
+            </Link>
+          )}
+        </div>
+      </section>
+    )
+  }
+
   return (
     <section className="h-page">
       <h1>Scan your AWS setup</h1>

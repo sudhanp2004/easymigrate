@@ -59,6 +59,12 @@ _PLAN_TEXT_LIMIT = 20000
 _OFF = "Transfer to Google Cloud is not switched on for this server yet."
 
 
+_AWS_ONLY = (
+    "Services from Render need their images built first, so EasyMigrate can't create them for you "
+    "yet. Download the Terraform instead: its README has the exact commands."
+)
+
+
 class ConnectRequest(StrictModel):
     gcp_project: str
 
@@ -279,7 +285,8 @@ def _state_for(ctx: AppContext, rec: WorkspaceRecord, project: Project, store: J
         )
         gcp = {"project": rec.gcp_project, "sa_email": rec.gcp_sa, **commands}
     return {
-        "enabled": ctx.operator is not None,
+        "enabled": ctx.operator is not None and project.source_cloud() == "aws",
+        "source": project.source_cloud(),
         "gcp": gcp,
         "gcp_region": rec.gcp_region,
         "plan": _plan_view(project),
@@ -303,6 +310,8 @@ def _start_job(
     run with a session token and a timeout, archived when it ends."""
     operator = _need_operator(ctx)
     gcp_project = _need_connected(rec)
+    if stage in ("plan", "apply") and project.source_cloud() != "aws":
+        raise HTTPException(status_code=409, detail=_AWS_ONLY)
     if store.active() is not None:
         raise HTTPException(status_code=409, detail="A job is already running.")
     # Take the slot first, so a request that is turned away never spends anyone's budget.
@@ -397,6 +406,8 @@ def connect(
         raise HTTPException(status_code=409, detail="A job is running. Wait for it to finish.")
     if project.load_config().source is None:
         raise HTTPException(status_code=400, detail="Scan your AWS account first.")
+    if project.source_cloud() != "aws":
+        raise HTTPException(status_code=409, detail=_AWS_ONLY)
     if not ctx.store.hit(f"gcp-connect:{rec.id}", 86400, CONNECTS_PER_DAY):
         raise HTTPException(status_code=429, detail="Too many attempts today. Try tomorrow.")
     gcp_project = body.gcp_project.strip()

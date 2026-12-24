@@ -2,8 +2,33 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ApiError, api } from '../../api/client'
 import type { AwsSetup, HostedPageProps } from '../types'
+import { ConnectRender } from './ConnectRender'
 
-export function Connect({ project }: HostedPageProps) {
+const SOURCES = [
+  { id: 'aws', label: 'AWS' },
+  { id: 'render', label: 'Render' },
+] as const
+
+/** Where the visitor is moving from decides how EasyMigrate gets to read it. */
+export function Connect(props: HostedPageProps) {
+  const [source, setSource] = useState<string>(props.project.state?.source?.cloud === 'render' ? 'render' : 'aws')
+  return (
+    <section className="h-page">
+      <h1>{source === 'aws' ? 'Connect your AWS account' : 'Connect your Render workspace'}</h1>
+      <div className="h-choice" role="group" aria-label="Where are you moving from?">
+        <span>Moving from</span>
+        {SOURCES.map(({ id, label }) => (
+          <button key={id} type="button" aria-pressed={source === id} onClick={() => setSource(id)}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {source === 'aws' ? <ConnectAws {...props} /> : <ConnectRender {...props} />}
+    </section>
+  )
+}
+
+function ConnectAws({ project }: HostedPageProps) {
   const connected = project.state?.aws
   const [region, setRegion] = useState(connected?.region ?? 'us-east-1')
   const [setup, setSetup] = useState<AwsSetup | null>(null)
@@ -43,8 +68,7 @@ export function Connect({ project }: HostedPageProps) {
   const doneAccount = accountId ?? connected?.account_id ?? null
 
   return (
-    <section className="h-page">
-      <h1>Connect your AWS account</h1>
+    <>
       <p className="h-lead">
         EasyMigrate needs to <strong>read</strong> your AWS setup. You give it access by creating a
         small read-only role in your own AWS account. You never type a password or an access key
@@ -152,6 +176,6 @@ export function Connect({ project }: HostedPageProps) {
           </Link>
         </div>
       )}
-    </section>
+    </>
   )
 }

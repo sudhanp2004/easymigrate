@@ -19,11 +19,14 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-SCHEMA_VERSION = "1"
+SCHEMA_VERSION = "2"
 
 # from_version -> function turning that version's raw data into from_version + 1's.
 # Example for a field added with a default:  MIGRATIONS["1"] = lambda data: data
-MIGRATIONS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {}
+MIGRATIONS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
+    # 2 adds the app-platform kinds and Render as a source; everything in 1 is unchanged.
+    "1": lambda data: data,
+}
 
 
 class SchemaError(Exception):

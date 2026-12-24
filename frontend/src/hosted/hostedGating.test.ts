@@ -33,7 +33,7 @@ describe('hosted steps', () => {
   })
 
   it('blocks a step until the previous one is done', () => {
-    expect(stepProblems('scan', state())).toEqual(['Connect your AWS account first.'])
+    expect(stepProblems('scan', state())).toEqual(['Connect your account first.'])
     expect(stepProblems('scan', state(connected))).toEqual([])
   })
 

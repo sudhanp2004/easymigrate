@@ -8,18 +8,20 @@ const COVERS = [
   ['Kubernetes', 'EKS clusters and node groups → GKE Standard clusters and node pools'],
   ['Storage', 'S3 bucket settings → Cloud Storage buckets'],
   ['Load balancers', 'Application and Network Load Balancers → Cloud Load Balancing'],
+  ['From Render', 'Web and private services, workers, cron jobs → Cloud Run; static sites → Cloud Storage'],
+  ['Render data stores', 'Postgres → Cloud SQL; Key Value → Memorystore'],
 ]
 
 export function Landing() {
   return (
     <SiteLayout>
       <section className="h-hero">
-        <p className="h-eyebrow">AWS → Google Cloud</p>
-        <h1>See exactly how your AWS setup moves to Google Cloud</h1>
+        <p className="h-eyebrow">AWS or Render → Google Cloud</p>
+        <h1>See exactly how your setup moves to Google Cloud</h1>
         <p className="h-hero-text">
-          EasyMigrate reads your AWS infrastructure, shows every difference between the two clouds
-          with a safe choice already made for each, then either hands you ready-to-run Terraform or
-          builds it in your Google Cloud project for you. Free, read-only on AWS, nothing to install.
+          EasyMigrate reads your AWS account or Render workspace, shows everything that works
+          differently on Google Cloud with a choice already made for each, and hands you
+          ready-to-run Terraform. Free, read-only, nothing to install.
         </p>
         <div className="h-hero-actions">
           <Link to="/app" className="h-button">
@@ -36,13 +38,16 @@ export function Landing() {
         <div className="h-grid h-grid-3">
           <div className="h-tile">
             <span className="h-num">1</span>
-            <h3>Connect AWS, read-only</h3>
-            <p>One click in your own AWS console creates a role that can only read. No passwords or keys.</p>
+            <h3>Connect, read-only</h3>
+            <p>
+              AWS: one click creates a role that can only read. Render: a read-only key, used for one scan
+              and never saved.
+            </p>
           </div>
           <div className="h-tile">
             <span className="h-num">2</span>
             <h3>Review the differences</h3>
-            <p>Every place AWS and Google Cloud behave differently, explained, with a safe default.</p>
+            <p>Every place the two behave differently, explained, with a default you can change.</p>
           </div>
           <div className="h-tile">
             <span className="h-num">3</span>
@@ -75,12 +80,11 @@ export function Landing() {
         <h2>Safe by design</h2>
         <ul>
           <li>
-            <strong>Read-only.</strong> The role you create can read configuration and nothing else.
-            EasyMigrate never changes your AWS account.
+            <strong>Read-only.</strong> EasyMigrate only ever reads. It never changes anything in AWS or Render.
           </li>
           <li>
-            <strong>Nothing to hand over.</strong> No access keys, no passwords. Delete the role in
-            AWS and access ends.
+            <strong>You stay in control.</strong> For AWS you never share a key: delete the role and
+            access ends. A Render key is used once, never saved, and you can delete it right after.
           </li>
           <li>
             <strong>Nothing kept longer than needed.</strong> Your scan is encrypted and deleted 7 days

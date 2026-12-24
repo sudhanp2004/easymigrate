@@ -71,6 +71,13 @@ class Project:
     def config_path(self) -> Path:
         return self.dir / "project.yaml"
 
+    def source_cloud(self) -> str:
+        """The cloud last scanned; "aws" before any scan."""
+        if not self.config_path.exists():
+            return "aws"
+        source = self.load_config().source
+        return source.cloud if source else "aws"
+
     def snapshot_dir(self, cloud: str) -> Path:
         return self.dir / "snapshot" / cloud
 

@@ -1,4 +1,4 @@
-"""AWS -> GCP region mapping for `plan` (spec §5.4 step 1, plan 4 B2).
+"""Source region -> GCP region mapping for `plan` (spec §5.4 step 1, plan 4 B2).
 
 Maps every AWS commercial region to its nearest GCP region by rough geography. This
 list is chosen by the implementer; an AWS region absent from it requires an explicit
@@ -51,14 +51,28 @@ REGION_MAP: dict[str, str] = {
 }
 
 
-def gcp_region_for(aws_region: str, *, override: str | None) -> str:
-    """The GCP region to use for `aws_region`. `override` (--gcp-region) always wins;
-    otherwise the region must be in REGION_MAP."""
+RENDER_REGION_MAP: dict[str, str] = {
+    "oregon": "us-west1",
+    "ohio": "us-east5",
+    "virginia": "us-east4",
+    "frankfurt": "europe-west3",
+    "singapore": "asia-southeast1",
+}
+
+
+def suggested_gcp_region(source_region: str) -> str | None:
+    """The nearest GCP region to an AWS or Render region; None when there is no mapping."""
+    return REGION_MAP.get(source_region) or RENDER_REGION_MAP.get(source_region)
+
+
+def gcp_region_for(source_region: str, *, override: str | None) -> str:
+    """The GCP region to use for `source_region`. `override` (--gcp-region) always wins;
+    otherwise the region must be mapped."""
     if override:
         return override
-    try:
-        return REGION_MAP[aws_region]
-    except KeyError:
+    region = suggested_gcp_region(source_region)
+    if region is None:
         raise EasyMigrateError(
-            f"no GCP region mapping for AWS region {aws_region!r}; pass --gcp-region"
-        ) from None
+            f"no GCP region mapping for region {source_region!r}; pass --gcp-region"
+        )
+    return region

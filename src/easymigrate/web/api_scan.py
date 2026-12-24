@@ -9,9 +9,11 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 
 from easymigrate.core import pipeline
-from easymigrate.ui.jobs import JobAlreadyRunning, JobRecord
+from easymigrate.ui.jobs import JobAlreadyRunning, JobRecord, JobStore
 from easymigrate.web import audit
+from easymigrate.web.context import AppContext
 from easymigrate.web.deps import Ctx, Jobs, Proj, Ws
+from easymigrate.web.models import WorkspaceRecord
 
 router = APIRouter()
 log = logging.getLogger("easymigrate.web")
@@ -19,10 +21,16 @@ log = logging.getLogger("easymigrate.web")
 SCANS_PER_DAY = 10
 
 
-@router.post("/api/scan", status_code=202)
-def start_scan(request: Request, rec: Ws, current: Proj, store: Jobs, ctx: Ctx) -> JobRecord:
-    if not rec.role_arn or not rec.region:
-        raise HTTPException(status_code=400, detail="Connect AWS first.")
+def begin(
+    request: Request,
+    rec: WorkspaceRecord,
+    store: JobStore,
+    ctx: AppContext,
+    region: str | None,
+    read: Callable[[], Any],
+) -> JobRecord:
+    """Run `read` (which returns a ScanSummary) as this workspace's scan job, within the limits
+    every kind of scan shares."""
     if store.active() is not None:
         raise HTTPException(status_code=409, detail="A scan is already running.")
     if not ctx.slots.acquire(rec.id):
@@ -36,28 +44,19 @@ def start_scan(request: Request, rec: Ws, current: Proj, store: Jobs, ctx: Ctx) 
             status_code=429,
             detail=f"You've reached today's limit of {SCANS_PER_DAY} scans. Try again tomorrow.",
         )
-    region, role_arn = rec.region, rec.role_arn
-    found: dict[str, Any] = {}
+    found: dict[str, Any] = {"region": region}
 
     def work(_stream: Callable[[str], None]) -> None:
-        summary = pipeline.scan(
-            current,
-            region=region,
-            role_arn=role_arn,
-            external_id=rec.external_id,
-            session_name=f"easymigrate-{rec.ws8}",
-            source=ctx.source,
-        )
+        summary = read()
         # Only for the usage record: a summary that is not what we expect must never fail a scan.
+        found["region"] = getattr(summary, "region", None) or region
         found["services"] = [str(n) for n in getattr(summary, "files", None) or []]
         found["findings"] = len(getattr(summary, "findings", None) or [])
 
     def finished(record: JobRecord) -> None:
         ctx.slots.release(rec.id)
         # What kinds of things people have in their accounts: names of services, never contents.
-        audit.record(
-            ctx, request, "scan.finish", rec=rec, status=record.status, region=region, **found
-        )
+        audit.record(ctx, request, "scan.finish", rec=rec, status=record.status, **found)
         try:
             ctx.manager.commit(rec)
         except Exception as exc:  # noqa: BLE001 - shown to the visitor instead
@@ -69,5 +68,25 @@ def start_scan(request: Request, rec: Ws, current: Proj, store: Jobs, ctx: Ctx) 
     except JobAlreadyRunning:
         ctx.slots.release(rec.id)
         raise HTTPException(status_code=409, detail="A scan is already running.") from None
-    audit.record(ctx, request, "scan.start", rec=rec, region=region, job=job.id)
+    return job
+
+
+@router.post("/api/scan", status_code=202)
+def start_scan(request: Request, rec: Ws, current: Proj, store: Jobs, ctx: Ctx) -> JobRecord:
+    if not rec.role_arn or not rec.region:
+        raise HTTPException(status_code=400, detail="Connect AWS first.")
+    region, role_arn = rec.region, rec.role_arn
+
+    def read() -> Any:
+        return pipeline.scan(
+            current,
+            region=region,
+            role_arn=role_arn,
+            external_id=rec.external_id,
+            session_name=f"easymigrate-{rec.ws8}",
+            source=ctx.source,
+        )
+
+    job = begin(request, rec, store, ctx, region, read)
+    audit.record(ctx, request, "scan.start", rec=rec, region=region, job=job.id, source="aws")
     return job

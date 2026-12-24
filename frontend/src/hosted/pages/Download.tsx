@@ -68,8 +68,8 @@ export function Download({ project }: HostedPageProps) {
         </label>
         <p className="h-hint">
           {suggested
-            ? `The closest match to your AWS region is ${suggested}.`
-            : 'EasyMigrate has no automatic match for your AWS region; pick the Google Cloud region nearest to it.'}
+            ? `The closest match to your current region is ${suggested}.`
+            : 'EasyMigrate has no automatic match for your current region; pick the Google Cloud region nearest to it.'}
         </p>
         <button type="submit" className="h-button" disabled={busy}>
           {busy ? 'Preparing…' : 'Download the zip'}
@@ -85,8 +85,15 @@ export function Download({ project }: HostedPageProps) {
           </p>
           <p>
             Changed a decision? Download again any time; the zip is rebuilt from your latest choices.
-            When you're done, you can delete your data (top right) and the{' '}
-            <code>EasyMigrateReadOnly-…</code> stack in AWS.
+            When you're done, you can delete your data (top right)
+            {project.state?.source?.cloud === 'render' ? (
+              ' and the API key in Render.'
+            ) : (
+              <>
+                {' '}
+                and the <code>EasyMigrateReadOnly-…</code> stack in AWS.
+              </>
+            )}
           </p>
         </div>
       )}
