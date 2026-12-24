@@ -162,6 +162,11 @@ class PostgresStore:
         found = self._workspaces(" WHERE id = %s", [workspace_id])
         return found[0] if found else None
 
+    def idle_connected(self, cutoff: datetime) -> list[WorkspaceRecord]:
+        return self._workspaces(
+            " WHERE gcp_sa IS NOT NULL AND user_id IS NULL AND last_active_at < %s", [cutoff]
+        )
+
     def workspaces_for_user(self, user_id: str) -> list[WorkspaceRecord]:
         return self._workspaces(" WHERE user_id = %s ORDER BY last_active_at DESC", [user_id])
 

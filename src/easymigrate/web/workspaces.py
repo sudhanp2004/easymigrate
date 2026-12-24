@@ -31,6 +31,7 @@ log = logging.getLogger("easymigrate.web")
 
 RETENTION = timedelta(days=7)
 ACCOUNT_RETENTION = timedelta(days=30)
+IDLE_ACCESS = timedelta(days=1)
 # Jobs whose death can leave a Terraform state lock behind.
 HEAVY_STAGES = {"plan", "apply", "destroy"}
 KILLED_MARKER = "killed_job"
@@ -183,9 +184,23 @@ class WorkspaceManager:
             self.store.delete(workspace_id)
             shutil.rmtree(self.settings.data_dir / workspace_id, ignore_errors=True)
             self._notify_deleted(workspace_id)
+        self._release_idle_access(now)
         self.store.prune_rate_hits(now - timedelta(days=1))
         self.store.prune_sessions(now)
         return len(stale)
+
+    def _release_idle_access(self, now: datetime) -> None:
+        """A visitor without an account who connected Google Cloud and then left, with nothing
+        created, gives the access account back after a day: each one counts against the shared
+        Google quota. One that may have created resources is kept, so Delete still works."""
+        from easymigrate.web.transfer import history_has_resources  # deferred: imports this module
+
+        for rec in self.store.idle_connected(now - IDLE_ACCESS):
+            if history_has_resources(self.store.list_jobs(limit=500, workspace_id=rec.id)):
+                continue
+            self._notify_deleted(rec.id)
+            rec.gcp_sa = rec.gcp_project = rec.gcp_region = None
+            self.store.update(rec)
 
 
 def _archivable(info: tarfile.TarInfo) -> tarfile.TarInfo | None:

@@ -36,6 +36,11 @@ class Store(Protocol):
     def delete(self, workspace_id: str) -> None: ...
     def save_archive(self, workspace_id: str, data: bytes) -> None: ...
     def load_archive(self, workspace_id: str) -> bytes | None: ...
+    def idle_connected(self, cutoff: datetime) -> list[WorkspaceRecord]:
+        """Workspaces with no account that hold a Google access account and have been idle since
+        before `cutoff`."""
+        ...
+
     def inactive_since(self, cutoff: datetime, user_cutoff: datetime | None = None) -> list[str]:
         """Workspaces idle since before `cutoff` (anonymous) or `user_cutoff` (owned by an
         account; defaults to `cutoff`)."""
@@ -137,6 +142,14 @@ class MemoryStore:
     def load_archive(self, workspace_id: str) -> bytes | None:
         with self._lock:
             return self._archives.get(workspace_id)
+
+    def idle_connected(self, cutoff: datetime) -> list[WorkspaceRecord]:
+        with self._lock:
+            return [
+                replace(r)
+                for r in self._records.values()
+                if r.gcp_sa and r.user_id is None and r.last_active_at < cutoff
+            ]
 
     def inactive_since(self, cutoff: datetime, user_cutoff: datetime | None = None) -> list[str]:
         user_cutoff = user_cutoff or cutoff

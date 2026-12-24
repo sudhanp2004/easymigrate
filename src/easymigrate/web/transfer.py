@@ -25,7 +25,7 @@ from easymigrate.ui.jobs import JobAlreadyRunning, JobRecord, JobStore
 from easymigrate.ui.routes.stages import plan_fingerprint
 from easymigrate.web import audit
 from easymigrate.web.context import AppContext
-from easymigrate.web.deps import Ctx, Jobs, OptUser, Proj, Ws
+from easymigrate.web.deps import Ctx, Jobs, OptUser, Proj, Ws, client_ip
 from easymigrate.web.models import JobHistory
 from easymigrate.web.store import WorkspaceRecord
 from easymigrate.web.workspaces import KILLED_MARKER, WorkspaceManager
@@ -40,6 +40,15 @@ APPLIES_PER_DAY = 10
 INSPECTS_PER_DAY = 30
 DESTROYS_PER_DAY = 30
 CONNECTS_PER_DAY = 20
+# Without an account a new workspace is one cookie away, so the limits that matter are per
+# visitor address and per site, which a fresh workspace does not reset. Each connect holds one
+# Google service account (the operator project has a quota), so the site-wide cap is low and
+# applies to visitors without an account only; accounts keep their own room.
+CONNECTS_PER_IP_PER_DAY = 5
+ANON_CONNECTS_PER_DAY = 60
+HEAVY_JOBS_PER_IP_PER_HOUR = 12
+# Destroying is never starved by new work: it has a budget of its own.
+DESTROYS_PER_HOUR_SITE = 120
 TESTS_PER_DAY = 100
 # Across the whole server: one visitor must not keep the single heavy slot busy by
 # cycling jobs, and nobody can start unbounded cloud work on our host.
@@ -282,6 +291,7 @@ def _state_for(ctx: AppContext, rec: WorkspaceRecord, project: Project, store: J
 
 
 def _start_job(
+    request: Request,
     ctx: AppContext,
     rec: WorkspaceRecord,
     project: Project,
@@ -295,16 +305,17 @@ def _start_job(
     gcp_project = _need_connected(rec)
     if store.active() is not None:
         raise HTTPException(status_code=409, detail="A job is already running.")
-    if not ctx.store.hit("heavy:site", 3600, HEAVY_JOBS_PER_HOUR):
-        raise HTTPException(
-            status_code=503,
-            detail="EasyMigrate is very busy right now. Try again in a little while.",
-        )
+    # Take the slot first, so a request that is turned away never spends anyone's budget.
     if not ctx.heavy.acquire(rec.id):
         raise HTTPException(
             status_code=503,
             detail="EasyMigrate is busy building for someone else. Try again in a minute.",
         )
+    try:
+        _spend_heavy_budget(request, ctx, stage)
+    except HTTPException:
+        ctx.heavy.release(rec.id)
+        raise
 
     def run(stream: Callable[[str], None]) -> None:
         session = operator.session(rec.id, gcp_project)
@@ -334,6 +345,22 @@ def _start_job(
         raise
 
 
+def _spend_heavy_budget(request: Request, ctx: AppContext, stage: str) -> None:
+    ip = audit.ip_hash(client_ip(request), ctx.settings.data_key)
+    if not ctx.store.hit(f"heavy:ip:{ip}", 3600, HEAVY_JOBS_PER_IP_PER_HOUR):
+        raise HTTPException(
+            status_code=429, detail="Too many jobs from your network this hour. Try again later."
+        )
+    site, cap = ("heavy:site", HEAVY_JOBS_PER_HOUR)
+    if stage == "destroy":
+        site, cap = ("heavy:site-destroy", DESTROYS_PER_HOUR_SITE)
+    if not ctx.store.hit(site, 3600, cap):
+        raise HTTPException(
+            status_code=503,
+            detail="EasyMigrate is very busy right now. Try again in a little while.",
+        )
+
+
 @router.get("/api/transfer")
 def get_transfer(rec: Ws, project: Proj, store: Jobs, ctx: Ctx, user: OptUser) -> dict:
     return {**_state_for(ctx, rec, project, store), "signed_in": user is not None}
@@ -356,6 +383,22 @@ def connect(
         raise HTTPException(status_code=400, detail="Scan your AWS account first.")
     if not ctx.store.hit(f"gcp-connect:{rec.id}", 86400, CONNECTS_PER_DAY):
         raise HTTPException(status_code=429, detail="Too many attempts today. Try tomorrow.")
+    if not ctx.store.hit(
+        f"gcp-connect:ip:{audit.ip_hash(client_ip(request), ctx.settings.data_key)}",
+        86400,
+        CONNECTS_PER_IP_PER_DAY,
+    ):
+        raise HTTPException(
+            status_code=429, detail="Too many attempts from your network today. Try tomorrow."
+        )
+    if user is None and not ctx.store.hit("gcp-connect:anon-site", 86400, ANON_CONNECTS_PER_DAY):
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Moving things without an account is very busy today. "
+                "Try again tomorrow, or sign in."
+            ),
+        )
     gcp_project = body.gcp_project.strip()
     if not GCP_PROJECT.match(gcp_project):
         raise HTTPException(
@@ -459,7 +502,7 @@ def start_plan(
         rec.gcp_region = target.region if target else region
         ctx.store.update(rec)
 
-    job = _start_job(ctx, rec, project, store, "plan", work)
+    job = _start_job(request, ctx, rec, project, store, "plan", work)
     audit.record(ctx, request, "plan.start", user=user, rec=rec, region=region, job=job.id)
     return job
 
@@ -511,7 +554,7 @@ def start_apply(
             for leftover in (project.secrets_path, project.tfplan_path, project.plan_lock_path):
                 leftover.unlink(missing_ok=True)
 
-    job = _start_job(ctx, rec, project, store, "apply", work)
+    job = _start_job(request, ctx, rec, project, store, "apply", work)
     audit.record(
         ctx, request, "apply.start", user=user, rec=rec, project=rec.gcp_project, job=job.id
     )
@@ -559,7 +602,7 @@ def start_inspect(
             },
         )
 
-    job = _start_job(ctx, rec, project, store, "inspect", work)
+    job = _start_job(request, ctx, rec, project, store, "inspect", work)
     audit.record(ctx, request, "inspect.start", user=user, rec=rec, job=job.id)
     return job
 
@@ -624,7 +667,7 @@ def start_destroy(
         project.secrets_path.unlink(missing_ok=True)
         (project.dir / PREVIEW_FILE).unlink(missing_ok=True)
 
-    job = _start_job(ctx, rec, project, store, "destroy", work)
+    job = _start_job(request, ctx, rec, project, store, "destroy", work)
     audit.record(
         ctx,
         request,

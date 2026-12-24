@@ -189,3 +189,43 @@ def test_job_history_is_updated_in_place_and_filtered(store):
     j1 = store.list_jobs(user_id="u1")[0]
     assert (j1.status, j1.error, j1.finished_at) == ("failed", "boom", T0 + timedelta(minutes=5))
     assert [j.job_id for j in store.list_jobs(workspace_id="w2")] == ["j2"]
+
+
+def test_listing_since_a_time_and_listing_users_newest_first(store):
+    store.add_audit(AuditEvent(at=T0 - timedelta(days=10), event="old"))
+    store.add_audit(AuditEvent(at=T0, event="new"))
+    assert [e.event for e in store.list_audit(10, since=T0 - timedelta(days=1))] == ["new"]
+    assert [e.event for e in store.list_audit(10, workspace_id=None, since=None)] == ["new", "old"]
+
+    store.upsert_job(JobHistory("jo", "w", None, "scan", "succeeded", T0 - timedelta(days=10)))
+    store.upsert_job(JobHistory("jn", "w", None, "scan", "succeeded", T0))
+    assert [j.job_id for j in store.list_jobs(10, since=T0 - timedelta(days=1))] == ["jn"]
+    assert [
+        j.job_id for j in store.list_jobs(10, workspace_id="w", since=T0 - timedelta(days=1))
+    ] == ["jn"]
+
+    for n, days in (("u1", 5), ("u2", 1)):
+        store.create_user(
+            User(n, f"{n}@example.com", n, "google", n, T0 - timedelta(days=days), T0)
+        )
+    assert [u.id for u in store.list_users()] == ["u2", "u1"]
+    assert [u.id for u in store.list_users(limit=1)] == ["u2"]
+
+
+def test_idle_workspaces_that_hold_a_google_access_account(store):
+    idle = _rec("i" * 32, "hi")
+    idle.gcp_sa, idle.gcp_project = "em-i@op", "my-proj-1"
+    recent = _rec("r" * 32, "hr")
+    recent.gcp_sa, recent.last_active_at = "em-r@op", T0 + timedelta(days=5)
+    owned = _rec("w" * 32, "hw")
+    owned.gcp_sa = "em-w@op"
+    plain = _rec("p" * 32, "hp")
+    for rec in (idle, recent, owned, plain):
+        store.create(rec)
+    store.create_user(User("u", "u@example.com", "u", "google", "u", T0, T0))
+    owned.user_id = "u"
+    store.update(owned)
+
+    found = store.idle_connected(T0 + timedelta(days=1))
+
+    assert [r.id for r in found] == ["i" * 32]

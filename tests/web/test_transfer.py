@@ -13,8 +13,9 @@ from easymigrate.core.errors import Declined
 from easymigrate.core.pipeline import DestroySummary
 from easymigrate.core.project import TargetConfig
 from easymigrate.engine.tofu import TofuError
+from easymigrate.web import transfer
 from tests.web.helpers import H, make_client, sign_in, start
-from tests.web.test_download import _ready
+from tests.web.test_download import _project_ready_to_plan, _ready
 from tests.web.test_routes import _wait_job
 
 TOKEN_ENV = {"GOOGLE_OAUTH_ACCESS_TOKEN": "tok-1", "GOOGLE_BILLING_PROJECT": "my-proj-1"}
@@ -890,3 +891,102 @@ def test_a_visitor_without_an_account_can_connect_and_disconnect(settings):
     assert client.post("/api/transfer/disconnect", headers=H).status_code == 200
     events = {e.event: e for e in app.state.ctx.store.list_audit(20)}
     assert events["gcp.connect"].user_id is None  # recorded, with no account
+
+
+def test_one_address_cannot_connect_endlessly_even_with_fresh_workspaces(settings, monkeypatch):
+    monkeypatch.setattr(transfer, "CONNECTS_PER_IP_PER_DAY", 2)
+    client, app = make_client(settings, operator=FakeOperator())
+    _ready(client, app)
+
+    assert _connect(client).status_code == 200
+    assert _connect(client).status_code == 200
+    third = _connect(client)
+    assert third.status_code == 429 and "your network" in third.json()["detail"]
+
+
+def test_without_an_account_the_site_wide_connect_cap_applies_but_accounts_keep_room(
+    settings, monkeypatch
+):
+    monkeypatch.setattr(transfer, "ANON_CONNECTS_PER_DAY", 1)
+    operator = FakeOperator()
+    visitor, app = make_client(settings, operator=operator)
+    _ready(visitor, app)
+    assert _connect(visitor).status_code == 200
+    capped = _connect(visitor)
+    assert capped.status_code == 503 and "sign in" in capped.json()["detail"]
+
+    member, member_app = make_client(settings, store=app.state.ctx.store, operator=operator)
+    user = sign_in(member, member_app, "ada@example.com")
+    start(member)
+    (own,) = member_app.state.ctx.store.workspaces_for_user(user.id)
+    _project_ready_to_plan(member_app.state.manager.settings.data_dir / own.id)
+    result = _connect(member)
+    assert result.status_code == 200, result.text
+
+
+def test_a_turned_away_job_neither_keeps_the_slot_nor_spends_the_site_budget(
+    world, tofu, monkeypatch
+):
+    client, app, *_ = world
+    _connect(client)
+    monkeypatch.setattr(transfer, "HEAVY_JOBS_PER_IP_PER_HOUR", 0)
+
+    response = client.post("/api/transfer/plan", headers=H, json={})
+
+    assert response.status_code == 429
+    assert app.state.heavy.active() == 0
+    assert app.state.ctx.store.hit("heavy:site", 3600, 1) is True  # nothing was spent
+
+
+def test_destroy_has_a_budget_of_its_own(world, tofu, monkeypatch):
+    client, app, *_ = world
+    _connect(client)
+    monkeypatch.setattr(transfer, "HEAVY_JOBS_PER_HOUR", 0)  # new work is shut off
+
+    plan = client.post("/api/transfer/plan", headers=H, json={})
+    assert plan.status_code == 503
+    destroy_budget = app.state.ctx.store.hit(
+        "heavy:site-destroy", 3600, transfer.DESTROYS_PER_HOUR_SITE
+    )
+    assert destroy_budget is True
+
+
+def test_an_idle_visitor_gives_the_google_access_account_back_after_a_day(settings):
+    from datetime import UTC, datetime, timedelta
+
+    operator = FakeOperator()
+    client, app = make_client(settings, operator=operator)
+    rec, _ = _ready(client, app)
+    _connect(client)
+    ctx = app.state.ctx
+    stored = ctx.store.by_id(rec.id)
+    stored.last_active_at = datetime.now(UTC) - timedelta(days=2)
+    ctx.store.update(stored)
+
+    ctx.manager.cleanup()
+
+    after = ctx.store.by_id(rec.id)
+    assert after is not None and after.gcp_sa is None and after.gcp_project is None
+    assert operator.deleted == [rec.id]
+
+
+def test_idle_access_is_kept_when_resources_may_exist(settings):
+    from datetime import UTC, datetime, timedelta
+
+    from easymigrate.web.models import JobHistory
+
+    operator = FakeOperator()
+    client, app = make_client(settings, operator=operator)
+    rec, _ = _ready(client, app)
+    _connect(client)
+    ctx = app.state.ctx
+    ctx.store.upsert_job(
+        JobHistory("j1", rec.id, None, "apply", "failed", datetime.now(UTC) - timedelta(days=3))
+    )
+    stored = ctx.store.by_id(rec.id)
+    stored.last_active_at = datetime.now(UTC) - timedelta(days=2)
+    ctx.store.update(stored)
+
+    ctx.manager.cleanup()
+
+    assert ctx.store.by_id(rec.id).gcp_sa is not None and operator.deleted == []
