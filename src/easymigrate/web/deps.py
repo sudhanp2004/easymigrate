@@ -4,6 +4,7 @@ import annotations` and each handler stays a plain function."""
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -42,8 +43,19 @@ def client_ip(request: Request) -> str:
     for header in ("cf-connecting-ip", "true-client-ip"):
         value = request.headers.get(header, "").strip()
         if value:
-            return value
-    return request.client.host if request.client else "unknown"
+            return _network_of(value)
+    return _network_of(request.client.host) if request.client else "unknown"
+
+
+def _network_of(address: str) -> str:
+    """One person on IPv6 has a whole /64 to choose addresses from, so limits are kept per /64."""
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return address
+    if ip.version == 6:
+        return str(ipaddress.ip_network(f"{ip}/64", strict=False))
+    return str(ip)
 
 
 def set_workspace_cookie(response: Response, secret: str, settings: WebSettings) -> None:

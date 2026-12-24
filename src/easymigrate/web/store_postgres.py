@@ -167,6 +167,15 @@ class PostgresStore:
             " WHERE gcp_sa IS NOT NULL AND user_id IS NULL AND last_active_at < %s", [cutoff]
         )
 
+    def release_access(self, workspace_id: str, cutoff: datetime) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE workspaces SET gcp_sa = NULL, gcp_project = NULL, gcp_region = NULL "
+                "WHERE id = %s AND user_id IS NULL AND last_active_at < %s",
+                (workspace_id, cutoff),
+            )
+            return cur.rowcount > 0
+
     def workspaces_for_user(self, user_id: str) -> list[WorkspaceRecord]:
         return self._workspaces(" WHERE user_id = %s ORDER BY last_active_at DESC", [user_id])
 

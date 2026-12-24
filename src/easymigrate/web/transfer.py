@@ -313,7 +313,7 @@ def _start_job(
         )
     try:
         _spend_heavy_budget(request, ctx, stage)
-    except HTTPException:
+    except BaseException:
         ctx.heavy.release(rec.id)
         raise
 
@@ -366,6 +366,22 @@ def get_transfer(rec: Ws, project: Proj, store: Jobs, ctx: Ctx, user: OptUser) -
     return {**_state_for(ctx, rec, project, store), "signed_in": user is not None}
 
 
+def _spend_connect_budget(request: Request, ctx: AppContext, user: Any) -> None:
+    ip = audit.ip_hash(client_ip(request), ctx.settings.data_key)
+    if not ctx.store.hit(f"gcp-connect:ip:{ip}", 86400, CONNECTS_PER_IP_PER_DAY):
+        raise HTTPException(
+            status_code=429, detail="Too many attempts from your network today. Try tomorrow."
+        )
+    if user is None and not ctx.store.hit("gcp-connect:anon-site", 86400, ANON_CONNECTS_PER_DAY):
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Moving things without an account is very busy today. "
+                "Try again tomorrow, or sign in."
+            ),
+        )
+
+
 @router.post("/api/transfer/connect")
 def connect(
     body: ConnectRequest,
@@ -383,22 +399,6 @@ def connect(
         raise HTTPException(status_code=400, detail="Scan your AWS account first.")
     if not ctx.store.hit(f"gcp-connect:{rec.id}", 86400, CONNECTS_PER_DAY):
         raise HTTPException(status_code=429, detail="Too many attempts today. Try tomorrow.")
-    if not ctx.store.hit(
-        f"gcp-connect:ip:{audit.ip_hash(client_ip(request), ctx.settings.data_key)}",
-        86400,
-        CONNECTS_PER_IP_PER_DAY,
-    ):
-        raise HTTPException(
-            status_code=429, detail="Too many attempts from your network today. Try tomorrow."
-        )
-    if user is None and not ctx.store.hit("gcp-connect:anon-site", 86400, ANON_CONNECTS_PER_DAY):
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                "Moving things without an account is very busy today. "
-                "Try again tomorrow, or sign in."
-            ),
-        )
     gcp_project = body.gcp_project.strip()
     if not GCP_PROJECT.match(gcp_project):
         raise HTTPException(
@@ -413,6 +413,8 @@ def connect(
             status_code=409,
             detail="Destroy what was created in the old project before changing it.",
         )
+    if rec.gcp_sa is None:  # only a new access account spends the shared budgets
+        _spend_connect_budget(request, ctx, user)
     try:
         rec.gcp_sa = operator.ensure_service_account(rec.id)
     except registry.GcpAccessError as exc:

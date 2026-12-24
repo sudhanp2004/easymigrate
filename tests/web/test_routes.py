@@ -248,3 +248,20 @@ def test_a_finished_scan_leaves_a_record_of_what_kinds_of_things_were_found(sett
         "services": ["ec2", "rds"],
         "findings": 0,
     }
+
+
+def test_visitors_on_the_same_ipv6_network_share_one_rate_limit_key():
+    from starlette.requests import Request
+
+    from easymigrate.web.deps import client_ip
+
+    def request_from(address):
+        return Request(
+            {"type": "http", "headers": [(b"cf-connecting-ip", address.encode())], "client": None}
+        )
+
+    one = client_ip(request_from("2001:db8:abcd:12::1"))
+    other = client_ip(request_from("2001:db8:abcd:12:ffff:ffff:ffff:ffff"))
+    elsewhere = client_ip(request_from("2001:db8:abcd:13::1"))
+    assert one == other != elsewhere
+    assert client_ip(request_from("203.0.113.7")) == "203.0.113.7"

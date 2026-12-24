@@ -898,8 +898,9 @@ def test_one_address_cannot_connect_endlessly_even_with_fresh_workspaces(setting
     client, app = make_client(settings, operator=FakeOperator())
     _ready(client, app)
 
-    assert _connect(client).status_code == 200
-    assert _connect(client).status_code == 200
+    for _ in range(2):  # each connect after a disconnect makes a new access account
+        assert _connect(client).status_code == 200
+        assert client.post("/api/transfer/disconnect", headers=H).status_code == 200
     third = _connect(client)
     assert third.status_code == 429 and "your network" in third.json()["detail"]
 
@@ -912,6 +913,7 @@ def test_without_an_account_the_site_wide_connect_cap_applies_but_accounts_keep_
     visitor, app = make_client(settings, operator=operator)
     _ready(visitor, app)
     assert _connect(visitor).status_code == 200
+    assert visitor.post("/api/transfer/disconnect", headers=H).status_code == 200
     capped = _connect(visitor)
     assert capped.status_code == 503 and "sign in" in capped.json()["detail"]
 
@@ -990,3 +992,72 @@ def test_idle_access_is_kept_when_resources_may_exist(settings):
     ctx.manager.cleanup()
 
     assert ctx.store.by_id(rec.id).gcp_sa is not None and operator.deleted == []
+
+
+def test_reconnecting_with_an_access_account_already_made_spends_no_budget(settings, monkeypatch):
+    monkeypatch.setattr(transfer, "CONNECTS_PER_IP_PER_DAY", 1)
+    client, app = make_client(settings, operator=FakeOperator())
+    _ready(client, app)
+
+    assert _connect(client).status_code == 200
+    assert _connect(client, "other-proj-2").status_code == 200  # changing project: no new account
+
+
+def test_a_bad_project_id_spends_no_site_budget(settings, monkeypatch):
+    monkeypatch.setattr(transfer, "ANON_CONNECTS_PER_DAY", 1)
+    client, app = make_client(settings, operator=FakeOperator())
+    _ready(client, app)
+
+    assert _connect(client, "NOT A PROJECT").status_code == 400
+    assert _connect(client).status_code == 200
+
+
+def test_the_slot_is_freed_even_when_the_budget_check_blows_up(world, tofu, monkeypatch):
+    client, app, *_ = world
+    _connect(client)
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("database unreachable")
+
+    monkeypatch.setattr(transfer, "_spend_heavy_budget", boom)
+    response = client.post("/api/transfer/plan", headers=H, json={})
+    assert response.status_code == 500
+    assert app.state.heavy.active() == 0
+
+
+def test_idle_access_is_kept_and_retried_when_google_refuses_to_delete_it(settings, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    operator = FakeOperator()
+    client, app = make_client(settings, operator=operator)
+    rec, _ = _ready(client, app)
+    _connect(client)
+    ctx = app.state.ctx
+    stored = ctx.store.by_id(rec.id)
+    stored.last_active_at = datetime.now(UTC) - timedelta(days=2)
+    ctx.store.update(stored)
+
+    def refuse(workspace_id):
+        raise RuntimeError("503 from Google")
+
+    monkeypatch.setattr(ctx.manager, "on_delete", refuse)
+    ctx.manager.cleanup()
+    assert ctx.store.by_id(rec.id).gcp_sa is not None  # not forgotten while it still exists
+
+    monkeypatch.setattr(ctx.manager, "on_delete", operator.delete_service_account)
+    ctx.manager.cleanup()
+    assert ctx.store.by_id(rec.id).gcp_sa is None
+
+
+def test_idle_release_never_overwrites_what_the_visitor_changed_meanwhile(settings):
+    from datetime import UTC, datetime, timedelta
+
+    client, app = make_client(settings, operator=FakeOperator())
+    rec, _ = _ready(client, app)
+    _connect(client)
+    ctx = app.state.ctx
+    cutoff = datetime.now(UTC) - timedelta(days=1)
+
+    # the visitor is active again after the clean-up listed them
+    assert ctx.store.release_access(rec.id, cutoff) is False
+    assert ctx.store.by_id(rec.id).gcp_sa is not None

@@ -167,15 +167,19 @@ class WorkspaceManager:
             shutil.rmtree(self._root(rec), ignore_errors=True)
         self._notify_deleted(rec.id)
 
-    def _notify_deleted(self, workspace_id: str) -> None:
+    def _notify_deleted(self, workspace_id: str) -> bool:
+        """Delete the workspace's Google access account. True when it is gone (or never could
+        exist); False when deleting failed."""
         if self.on_delete is None:
-            return
+            return True
         try:
             self.on_delete(workspace_id)
         except Exception:  # noqa: BLE001 - clean-up must not fail the deletion itself
             log.warning(
                 "could not delete the Google access account of workspace %s", workspace_id[:8]
             )
+            return False
+        return True
 
     def cleanup(self, now: datetime | None = None) -> int:
         now = now or datetime.now(UTC)
@@ -195,12 +199,14 @@ class WorkspaceManager:
         Google quota. One that may have created resources is kept, so Delete still works."""
         from easymigrate.web.transfer import history_has_resources  # deferred: imports this module
 
-        for rec in self.store.idle_connected(now - IDLE_ACCESS):
+        cutoff = now - IDLE_ACCESS
+        for rec in self.store.idle_connected(cutoff):
             if history_has_resources(self.store.list_jobs(limit=500, workspace_id=rec.id)):
                 continue
-            self._notify_deleted(rec.id)
-            rec.gcp_sa = rec.gcp_project = rec.gcp_region = None
-            self.store.update(rec)
+            if not self._notify_deleted(rec.id):
+                continue  # still there: the next clean-up tries again
+            # Touches only the Google columns, and only if the visitor stayed away meanwhile.
+            self.store.release_access(rec.id, cutoff)
 
 
 def _archivable(info: tarfile.TarInfo) -> tarfile.TarInfo | None:

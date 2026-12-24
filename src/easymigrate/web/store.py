@@ -41,6 +41,11 @@ class Store(Protocol):
         before `cutoff`."""
         ...
 
+    def release_access(self, workspace_id: str, cutoff: datetime) -> bool:
+        """Clear the Google fields of an account-less workspace idle since before `cutoff`, and
+        nothing else. False when it no longer qualifies (the visitor came back)."""
+        ...
+
     def inactive_since(self, cutoff: datetime, user_cutoff: datetime | None = None) -> list[str]:
         """Workspaces idle since before `cutoff` (anonymous) or `user_cutoff` (owned by an
         account; defaults to `cutoff`)."""
@@ -150,6 +155,14 @@ class MemoryStore:
                 for r in self._records.values()
                 if r.gcp_sa and r.user_id is None and r.last_active_at < cutoff
             ]
+
+    def release_access(self, workspace_id: str, cutoff: datetime) -> bool:
+        with self._lock:
+            rec = self._records.get(workspace_id)
+            if rec is None or rec.user_id is not None or rec.last_active_at >= cutoff:
+                return False
+            rec.gcp_sa = rec.gcp_project = rec.gcp_region = None
+            return True
 
     def inactive_since(self, cutoff: datetime, user_cutoff: datetime | None = None) -> list[str]:
         user_cutoff = user_cutoff or cutoff

@@ -229,3 +229,18 @@ def test_idle_workspaces_that_hold_a_google_access_account(store):
     found = store.idle_connected(T0 + timedelta(days=1))
 
     assert [r.id for r in found] == ["i" * 32]
+
+
+def test_release_access_clears_only_the_google_fields_and_only_when_still_idle(store):
+    rec = _rec()
+    rec.region, rec.gcp_sa, rec.gcp_project, rec.gcp_region = "ap-south-1", "em@op", "p-1", "r"
+    store.create(rec)
+    later = T0 + timedelta(days=1)
+
+    assert store.release_access(rec.id, T0 - timedelta(days=1)) is False  # active since then
+    assert store.by_id(rec.id).gcp_sa == "em@op"
+
+    assert store.release_access(rec.id, later) is True
+    got = store.by_id(rec.id)
+    assert (got.gcp_sa, got.gcp_project, got.gcp_region) == (None, None, None)
+    assert got.region == "ap-south-1"  # nothing else touched
